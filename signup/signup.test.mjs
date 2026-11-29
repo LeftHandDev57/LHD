@@ -16,6 +16,7 @@ function environment(t) {
   const accounts = new Set();
   const state = { rauthyUnavailable: false };
   t.mock.method(globalThis, 'fetch', async (url, request) => {
+    assert.equal(request.redirect, 'manual');
     if (url.endsWith('/jmap/')) {
       const [[method, args, id]] = JSON.parse(request.body).methodCalls;
       const result = method === 'x:Domain/get'

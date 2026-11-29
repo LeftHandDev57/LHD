@@ -3,13 +3,19 @@ const capabilities = ['urn:ietf:params:jmap:core', 'urn:stalwart:jmap'];
 export class AddressUnavailable extends Error {}
 
 async function upstream(url, authorization, method, body) {
-  return fetch(url, {
-    method,
-    redirect: 'error',
-    headers: { Authorization: authorization, 'Content-Type': 'application/json' },
-    body: body === undefined ? undefined : JSON.stringify(body),
-    signal: AbortSignal.timeout(8000),
-  });
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+  try {
+    return await fetch(url, {
+      method,
+      redirect: 'manual',
+      headers: { Authorization: authorization, 'Content-Type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: controller.signal,
+    });
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 async function jmap(env, method, params) {
@@ -67,6 +73,7 @@ export async function ensureAlias(env, signup) {
 }
 
 function rauthy(env, path, method, body) {
+  if (typeof env.RAUTHY_KEY !== 'string' || !env.RAUTHY_KEY) throw new Error('Rauthy service key missing');
   const key = env.RAUTHY_KEY.replace(/^API-Key\s+/, '');
   return upstream(env.RAUTHY_URL + path, 'API-Key ' + key, method, body);
 }

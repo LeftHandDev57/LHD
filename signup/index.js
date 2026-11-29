@@ -115,14 +115,17 @@ async function confirm(env, fields) {
     return unavailable();
   }
 
+  let stage = 'Rauthy address check';
   try {
     const address = existing.name + '@lefthanddev.com';
     await assertRauthyAddressAvailable(env, address);
     if (!existing.alias_id) {
+      stage = 'forwarding address';
       const aliasId = await ensureAlias(env, existing);
       await env.SIGNUPS.prepare('UPDATE signups SET alias_id = ? WHERE id = ? AND lease = ?')
         .bind(aliasId, existing.id, lease).run();
     }
+    stage = 'Rauthy account creation';
     const accountId = await createRauthyAccount(env, address);
     await env.SIGNUPS.prepare('UPDATE signups SET rauthy_id = ? WHERE id = ? AND lease = ?')
       .bind(accountId, existing.id, lease).run();
@@ -133,7 +136,10 @@ async function confirm(env, fields) {
         .bind(existing.id, lease).run();
       return unavailable();
     }
-    console.error('Signup provisioning needs attention', existing.id, error.name);
+    const reason = error instanceof Error &&
+      /^(Rauthy ((lookup|account creation) failed: \d+|service key missing)|Stalwart (request failed: \d+|rejected x:\w+\/\w+|did not create the forwarding address)|LeftHandDev mail domain is missing)$/.test(error.message)
+      ? error.message : error?.name;
+    console.error('Signup provisioning needs attention', existing.id, stage, reason);
     return verificationPage(generic, 503);
   } finally {
     await env.SIGNUPS.prepare('UPDATE signups SET lease = NULL, lease_until = NULL WHERE id = ? AND lease = ?')
