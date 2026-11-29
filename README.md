@@ -54,7 +54,7 @@ connected to Git, so **pushing to `main` does not publish it**. Deploy the commi
 
 ```sh
 dir=$(mktemp -d)
-git archive HEAD ':(exclude)README.md' ':(exclude).gitignore' ':(exclude)signup' | tar -x -C "$dir"
+git archive HEAD ':(exclude)README.md' ':(exclude).gitignore' ':(exclude)signup' ':(exclude)ops' | tar -x -C "$dir"
 npx wrangler pages deploy "$dir" --project-name lefthanddev --branch main
 ```
 
@@ -78,3 +78,8 @@ the repository root to verify the flow locally without creating real users or se
 When investigating a partial signup, use the Worker error's signup ID to locate the D1 row.
 The same ID appears in the Stalwart list description. Check forwarding and Rauthy state
 before changing or releasing a reservation.
+
+## LHD Mail pilot
+
+The [LHD Mail pilot runbook](ops/lhd-mail/README.md) covers invited mailbox
+activation, shared sign-in, and recovery forwarding.

@@ -1,0 +1,24 @@
+name: lhd-mail-pilot
+
+services:
+  lhd-mail-pilot-stalwart:
+    image: stalwartlabs/stalwart@sha256:c429b311c93db5606598abc1c68225a85a6953183848ae01bee9c6a98885836c
+    environment:
+      STALWART_RECOVERY_ADMIN: ${PILOT_STALWART_ADMIN:?set the pilot recovery admin}
+    volumes:
+      - ./stalwart.json:/etc/stalwart/config.json:ro
+      - mail:/var/lib/stalwart
+    ports:
+      - "127.0.0.1:${PILOT_ADMIN_PORT:-18742}:8080"
+    networks:
+      - frontend
+    restart: unless-stopped
+
+
+volumes:
+  mail:
+
+networks:
+  frontend:
+    external: true
+    name: ${PILOT_FRONTEND_NETWORK:-pangolin_frontend}

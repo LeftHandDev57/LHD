@@ -1,0 +1,6 @@
+.env
+__pycache__/
+pilot-admin
+edge-admin
+rauthy-read-key
+approved-signup.json
