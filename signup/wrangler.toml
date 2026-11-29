@@ -1,0 +1,36 @@
+name = "lhd-signup"
+main = "index.js"
+compatibility_date = "2026-11-01"
+workers_dev = false
+preview_urls = false
+
+routes = [
+  { pattern = "lefthanddev.com/signup", zone_name = "lefthanddev.com" },
+  { pattern = "lefthanddev.com/signup/*", zone_name = "lefthanddev.com" }
+]
+
+[vars]
+SITE_ORIGIN = "https://lefthanddev.com"
+RAUTHY_URL = "https://login.lefthanddev.com/auth/v1"
+STALWART_URL = "https://smtp.huffpalmer.fyi/jmap/"
+
+[[d1_databases]]
+binding = "SIGNUPS"
+database_name = "lhd-signups"
+database_id = "5abec3a1-0b0a-4c2d-9af8-df917ddde64e"
+
+[[send_email]]
+name = "EMAIL"
+
+[[ratelimits]]
+name = "SIGNUP_LIMIT"
+namespace_id = "5702"
+simple = { limit = 4, period = 60 }
+
+[[ratelimits]]
+name = "RECOVERY_LIMIT"
+namespace_id = "5703"
+simple = { limit = 2, period = 60 }
+
+[observability]
+enabled = true

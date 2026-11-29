@@ -1,0 +1,168 @@
+import { AddressUnavailable, assertRauthyAddressAvailable, createRauthyAccount, ensureAlias } from './provision.js';
+import { page, signupPage, style, verificationPage, verifyScript } from './views.js';
+
+const reserved = new Set('abuse account accounts admin administrator billing contact help hostmaster info lefthanddev lhd-signup-service login mail no-reply noreply postmaster root security signup support webmaster www'.split(' '));
+const namePattern = /^[a-z0-9]+(?:[.-][a-z0-9]+)*$/;
+const emailPattern = /^[a-z0-9_!#$%&'*+/=?^`{|}~-]+(?:\.[a-z0-9_!#$%&'*+/=?^`{|}~-]+)*@(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i;
+const lifetime = 30 * 60 * 1000;
+const leaseDuration = 90 * 1000;
+const generic = 'We couldn’t finish that request. Try again in a moment.';
+const unavailable = () => page('Address unavailable', '<p>Choose another LeftHandDev address or sign in to an existing account.</p><p><a href="/signup">Back to signup</a></p>', 409);
+
+function hex(bytes) {
+  return Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
+}
+
+async function sha256(value) {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value));
+  return hex(new Uint8Array(digest));
+}
+
+async function form(request) {
+  if (!request.headers.get('Content-Type')?.startsWith('application/x-www-form-urlencoded')) {
+    return null;
+  }
+  const reader = request.body?.getReader();
+  if (!reader) return null;
+  const decoder = new TextDecoder();
+  let body = '';
+  let length = 0;
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) return new URLSearchParams(body + decoder.decode());
+    length += value.length;
+    if (length > 2048) {
+      await reader.cancel();
+      return null;
+    }
+    body += decoder.decode(value, { stream: true });
+  }
+}
+
+async function sendVerification(env, request, fields) {
+  const name = (fields.get('name') ?? '').trim().toLowerCase();
+  const email = (fields.get('email') ?? '').trim().toLowerCase();
+  if (name.length < 3 || name.length > 30 || !namePattern.test(name) || reserved.has(name)) {
+    return signupPage('Enter an available name with 3–30 letters, digits, periods or hyphens.');
+  }
+  if (email.length > 254 || email.split('@')[0].length > 64 || !emailPattern.test(email) ||
+      email.endsWith('@lefthanddev.com')) {
+    return signupPage('Enter a valid recovery email outside lefthanddev.com.');
+  }
+  const ip = request.headers.get('CF-Connecting-IP') ?? 'unknown';
+  const emailDigest = await sha256(email);
+  const [visitor, recipient] = await Promise.all([
+    env.SIGNUP_LIMIT.limit({ key: ip }),
+    env.RECOVERY_LIMIT.limit({ key: emailDigest }),
+  ]);
+  if (!visitor.success || !recipient.success) {
+    return page('Too many requests', '<p>Wait a minute and <a href="/signup">try again</a>.</p>', 429);
+  }
+
+  const code = hex(crypto.getRandomValues(new Uint8Array(32)));
+  const id = crypto.randomUUID();
+  const now = Date.now();
+  await env.SIGNUPS.prepare('DELETE FROM signups WHERE verified_at IS NULL AND expires_at < ?').bind(now).run();
+  const inserted = await env.SIGNUPS.prepare(`INSERT INTO signups
+    (id, token_hash, name, recovery_email, expires_at)
+    SELECT ?, ?, ?, ?, ? WHERE (SELECT count(*) FROM signups
+      WHERE recovery_email = ? AND verified_at IS NULL) < 3`)
+    .bind(id, await sha256(code), name, email, now + lifetime, email).run();
+  if (!inserted.meta.changes) {
+    return page('Check your inbox', '<p>Use the verification email already sent to this address.</p>');
+  }
+
+  try {
+    await env.EMAIL.send({
+      from: { email: 'contact@lefthanddev.com', name: 'Left Hand Dev Accounts' },
+      to: email,
+      subject: 'Verify your LeftHandDev account',
+      text: `Confirm your request for ${name}@lefthanddev.com:\n\n${env.SITE_ORIGIN}/signup/verify#${code}\n\nThis link expires in 30 minutes. Verification code: ${code}\n\nIf you didn’t request an account, you can ignore this email.`,
+    });
+  } catch {
+    await env.SIGNUPS.prepare('DELETE FROM signups WHERE id = ? AND verified_at IS NULL').bind(id).run();
+    return page('Email delivery failed', '<p>We couldn’t send the verification email. <a href="/signup">Try again</a>.</p>', 502);
+  }
+  return page('Check your inbox', '<p>Open the verification email to continue creating your account.</p>');
+}
+
+function finish(name) {
+  return page('Set up your new login', `<p>Your account address is <strong>${name}@lefthanddev.com</strong>.</p>
+<p>Check your recovery inbox for the LeftHandDev setup email. Open it and choose a password or passkey for your account.</p>`);
+}
+
+async function confirm(env, fields) {
+  const code = (fields.get('code') ?? '').trim();
+  if (!/^[a-f0-9]{64}$/.test(code)) return verificationPage('Enter the code from your email.', 400);
+  const hash = await sha256(code);
+  const now = Date.now();
+  const lookup = env.SIGNUPS.prepare('SELECT * FROM signups WHERE token_hash = ? AND expires_at >= ?').bind(hash, now);
+  const existing = await lookup.first();
+  if (!existing) {
+    return page('Verification link expired', '<p><a href="/signup">Start signup again</a> to get a new link.</p>', 410);
+  }
+  if (existing.rauthy_id) return finish(existing.name);
+
+  const lease = crypto.randomUUID();
+  const result = await env.SIGNUPS.prepare(`UPDATE OR IGNORE signups SET
+    verified_at = coalesce(verified_at, ?), expires_at = max(expires_at, ?), lease = ?, lease_until = ?
+    WHERE id = ? AND rauthy_id IS NULL AND (lease_until IS NULL OR lease_until < ?)`)
+    .bind(now, now + 24 * 60 * 60 * 1000, lease, now + leaseDuration, existing.id, now).run();
+  if (!result.meta.changes) {
+    const current = await lookup.first();
+    if (current?.rauthy_id) return finish(current.name);
+    if (current?.lease_until >= now) return verificationPage('Account setup is in progress. Try again in a moment.', 409);
+    return unavailable();
+  }
+
+  try {
+    const address = existing.name + '@lefthanddev.com';
+    await assertRauthyAddressAvailable(env, address);
+    if (!existing.alias_id) {
+      const aliasId = await ensureAlias(env, existing);
+      await env.SIGNUPS.prepare('UPDATE signups SET alias_id = ? WHERE id = ? AND lease = ?')
+        .bind(aliasId, existing.id, lease).run();
+    }
+    const accountId = await createRauthyAccount(env, address);
+    await env.SIGNUPS.prepare('UPDATE signups SET rauthy_id = ? WHERE id = ? AND lease = ?')
+      .bind(accountId, existing.id, lease).run();
+    return finish(existing.name);
+  } catch (error) {
+    if (error instanceof AddressUnavailable && !existing.alias_id) {
+      await env.SIGNUPS.prepare('DELETE FROM signups WHERE id = ? AND lease = ? AND alias_id IS NULL')
+        .bind(existing.id, lease).run();
+      return unavailable();
+    }
+    console.error('Signup provisioning needs attention', existing.id, error.name);
+    return verificationPage(generic, 503);
+  } finally {
+    await env.SIGNUPS.prepare('UPDATE signups SET lease = NULL, lease_until = NULL WHERE id = ? AND lease = ?')
+      .bind(existing.id, lease).run();
+  }
+}
+
+export default {
+  async fetch(request, env) {
+    const { pathname, origin } = new URL(request.url);
+    if (request.method === 'GET') {
+      if (pathname === '/signup/' || pathname === '/signup') return signupPage();
+      if (pathname === '/signup/style.css') return style();
+      if (pathname === '/signup/verify.js') return verifyScript();
+      if (pathname === '/signup/verify') return verificationPage();
+    }
+    if (request.method === 'POST' && ['/signup', '/signup/verify'].includes(pathname)) {
+      if (origin !== env.SITE_ORIGIN || request.headers.get('Origin') !== origin) {
+        return new Response('This form must be submitted from LeftHandDev.', { status: 403 });
+      }
+      try {
+        const fields = await form(request);
+        if (!fields) return new Response('Invalid form submission.', { status: 400 });
+        if (pathname === '/signup') return await sendVerification(env, request, fields);
+        return await confirm(env, fields);
+      } catch {
+        return page('Signup temporarily unavailable', `<p>${generic}</p>`, 503);
+      }
+    }
+    return new Response('Not found', { status: 404 });
+  },
+};

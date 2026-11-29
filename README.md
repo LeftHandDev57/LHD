@@ -4,7 +4,7 @@ The source of **[lefthanddev.com](https://lefthanddev.com)**: software written w
 It is the front page for everything built here, mostly tools for a statistics class, a CS lab and
 a weld shop.
 
-The whole site is one static page. There is no build step and no framework.
+The front page is static and has no build step. The account signup runs in a separate Worker under `/signup`.
 
 ## What is in this repo
 
@@ -54,9 +54,27 @@ connected to Git, so **pushing to `main` does not publish it**. Deploy the commi
 
 ```sh
 dir=$(mktemp -d)
-git archive HEAD ':(exclude)README.md' ':(exclude).gitignore' | tar -x -C "$dir"
+git archive HEAD ':(exclude)README.md' ':(exclude).gitignore' ':(exclude)signup' | tar -x -C "$dir"
 npx wrangler pages deploy "$dir" --project-name lefthanddev --branch main
 ```
 
 Exporting `HEAD` first means only committed site files go live: no `README.md`, and no local
 scratch files such as `.wrangler/` or `.playwright-cli/`.
+
+## Account signup
+
+The `signup/` Worker verifies the recovery inbox, provisions a Stalwart forwarding address,
+and creates a standard Rauthy user. Rauthy emails the password/passkey setup link through
+that address. Existing mail addresses and Rauthy accounts stay under their original owners.
+
+Store the scoped Rauthy `Users` Read/Create key as `RAUTHY_KEY`. Store the Stalwart key as
+`STALWART_KEY` with JMAP access and only the Domain Get and MailingList Get/Query/Create
+permissions. The Worker uses the existing Cloudflare Email Sending setup for verification.
+
+From `signup/`, apply `wrangler d1 migrations apply lhd-signups --remote` and publish the Worker
+with `wrangler deploy` after setting both secrets. Run `node --test signup/signup.test.mjs` from
+the repository root to verify the flow locally without creating real users or sending emails.
+
+When investigating a partial signup, use the Worker error's signup ID to locate the D1 row.
+The same ID appears in the Stalwart list description. Check forwarding and Rauthy state
+before changing or releasing a reservation.
