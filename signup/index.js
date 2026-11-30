@@ -12,6 +12,8 @@ const emailPattern = /^[a-z0-9_!#$%&'*+/=?^`{|}~-]+(?:\.[a-z0-9_!#$%&'*+/=?^`{|}
 const lifetime = 30 * 60 * 1000;
 const leaseDuration = 90 * 1000;
 const generic = 'We couldn’t finish that request. Try again in a moment.';
+const signupPaused = (status = 200) => page('Public signup is paused',
+  '<p>Already have a LeftHandDev account? You can still sign in.</p>', status, true);
 const unavailable = () => page('Address unavailable', '<p>Choose another LeftHandDev address or sign in to an existing account.</p><p><a href="/signup">Back to signup</a></p>', 409);
 
 function signupOptions(env, fields) {
@@ -112,6 +114,7 @@ async function confirm(env, fields) {
   const now = Date.now();
   const lookup = env.SIGNUPS.prepare('SELECT * FROM signups WHERE token_hash = ? AND expires_at >= ?').bind(hash, now);
   const existing = await lookup.first();
+  if (env.LHD_PUBLIC_SIGNUP === '0' && !existing?.rauthy_id) return signupPaused(403);
   if (!existing) {
     return page('Verification link expired', '<p><a href="/signup">Start signup again</a> to get a new link.</p>', 410);
   }
@@ -204,7 +207,9 @@ export default {
       if (Object.hasOwn(accountPaths, pathname) && (origin === env.SITE_ORIGIN || origin === env.SETUP_ORIGIN)) {
         return accountRedirect(env, accountPaths[pathname]);
       }
-      if (pathname === '/signup/' || pathname === '/signup') return signupPage('', signupOptions(env, searchParams));
+      if (pathname === '/signup/' || pathname === '/signup') {
+        return env.LHD_PUBLIC_SIGNUP === '0' ? signupPaused() : signupPage('', signupOptions(env, searchParams));
+      }
       if (pathname === '/signup/style.css') return style();
       if (pathname === '/signup/verify.js') return verifyScript();
       if (pathname === '/signup/verify') return verificationView(env);
@@ -213,6 +218,7 @@ export default {
       if (origin !== env.SITE_ORIGIN || request.headers.get('Origin') !== origin) {
         return new Response('This form must be submitted from LeftHandDev.', { status: 403 });
       }
+      if (pathname === '/signup' && env.LHD_PUBLIC_SIGNUP === '0') return signupPaused(403);
       try {
         const fields = await readForm(request);
         if (!fields) return new Response('Invalid form submission.', { status: 400 });

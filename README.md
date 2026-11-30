@@ -63,6 +63,12 @@ scratch files such as `.wrangler/` or `.playwright-cli/`.
 
 ## Account signup
 
+Production public signup is paused with `LHD_PUBLIC_SIGNUP=0`. The Worker
+blocks signup requests and verification links that would create a new account.
+Users who already have an identity can finish setup, sign in, or reset their
+password. Rauthy's native self-registration is disabled separately. Changing
+the Worker flag to `1` and redeploying reopens the first-party signup form.
+
 The `signup/` Worker verifies the recovery inbox, provisions a Stalwart forwarding address,
 and creates a standard Rauthy user. Rauthy emails the password/passkey setup link through
 that address. Existing mail addresses and Rauthy accounts stay under their original owners.

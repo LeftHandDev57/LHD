@@ -111,7 +111,7 @@ function environment(t, overrides = {}) {
     fields ? { method: 'POST', body: new URLSearchParams(fields), headers: {
       Origin: from, ...(cookie ? { Cookie: cookie } : {}),
     } } : {}), env);
-  return { accounts, code, db, email, get, post, pow, proof, routes, setup, state, token, user };
+  return { accounts, code, db, email, env, get, post, pow, proof, routes, setup, state, token, user };
 }
 
 test('verifies recovery first, provisions once, and keeps the password with Rauthy', async t => {
@@ -155,6 +155,23 @@ test('retries account creation using the already-created forwarding address', as
   app.state.rauthyUnavailable = false;
   assert.equal((await app.post('/signup/verify', { code })).status, 200);
   assert.equal(app.routes.length, 1);
+});
+
+test('paused signup blocks new accounts and allows already-created accounts to finish setup', async t => {
+  const app = environment(t);
+  const started = { name: 'started', email: 'first@example.com' };
+  await app.post('/signup', started);
+  const existingCode = app.code();
+  assert.equal((await app.post('/signup/verify', { code: existingCode })).status, 200);
+  await app.post('/signup', { name: 'pending', email: 'pending@example.com' });
+  const pendingCode = app.code();
+  app.env.LHD_PUBLIC_SIGNUP = '0';
+  assert.match(await (await app.get('/signup?pilot=1&source=officecraft')).text(), /Public signup is paused/);
+  assert.equal((await app.post('/signup', { name: 'new', email: 'new@example.com' })).status, 403);
+  assert.equal((await app.post('/signup/verify', { code: pendingCode })).status, 403);
+  assert.equal((await app.post('/signup/verify', { code: existingCode })).status, 200);
+  assert.equal(app.accounts.size, 1);
+  assert.equal(app.email.length, 2);
 });
 
 test('an existing Rauthy identity keeps ownership of its address', async t => {
