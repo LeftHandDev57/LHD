@@ -68,7 +68,7 @@ async function sendVerification(env, request, fields) {
 
   try {
     await env.EMAIL.send({
-      from: { email: oneEmail ? 'auth@lefthanddev.com' : 'contact@lefthanddev.com', name: 'Left Hand Dev Accounts' },
+      from: { email: oneEmail ? 'auth@lefthanddev.com' : 'contact@lefthanddev.com', name: 'LeftHandDev' },
       to: email,
       subject: 'Verify your LeftHandDev account',
       text: `Confirm your request for ${kind === 'personal' ? email : name + '@lefthanddev.com'}:\n\n${env.SITE_ORIGIN}/signup/verify#${code}\n\nThis link expires in 30 minutes. Verification code: ${code}\n\nIf you didn’t request an account, you can ignore this email.`,

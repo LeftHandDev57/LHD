@@ -261,6 +261,7 @@ for (const kind of ['personal', 'branded']) {
     assert.equal(saved.status, 200);
     assert.equal(app.email.length, 1);
     assert.equal(app.email[0].from.email, 'auth@lefthanddev.com');
+    assert.equal(app.email[0].from.name, 'LeftHandDev');
     assert.equal(app.state.reservations.length, 0);
     assert.equal(app.accounts.size, 0);
     const code = app.code();
