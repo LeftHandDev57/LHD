@@ -79,6 +79,25 @@ When investigating a partial signup, use the Worker error's signup ID to locate 
 The same ID appears in the Stalwart list description. Check forwarding and Rauthy state
 before changing or releasing a reservation.
 
+### Unified signup acceptance
+
+Users can start at LHD Auth or an integrated app and register with an email they already
+own or a new `@lefthanddev.com` address. LHD pages handle verification and initial password
+or passkey setup. The signup creates one Rauthy identity, returns users to their starting
+app and page, and gives them a login that works across connected apps. Existing users can
+link their accounts and retain their saved work, roles, and permissions. D.A.D.'s first
+release remains desktop-first.
+
+The signup Worker uses `FIRST_PARTY_SIGNUP=1` and migration
+`0002_first_party_signup.sql`. Serve the setup handler on the HTTPS origin already configured
+for Rauthy WebAuthn. In production, Traefik sends new-user activation links to
+`/signup/setup` with the proof in the URL fragment, then proxies the setup page, script,
+stylesheet, and form submissions to the Worker. The Worker calls Rauthy's JSON activation
+API directly. `SIGNUP_NATIVE_FALLBACK=1` preserves Rauthy-managed invitations that did not
+originate in LHD signup. Ordinary password resets keep their existing route. Preserve the
+existing issuer and passkey RP ID. Integrated app entry points use
+`LHD_FIRST_PARTY_SIGNUP=1`, and normal sign-in resumes after setup.
+
 ## LHD Mail pilot
 
 The [LHD Mail pilot runbook](ops/lhd-mail/README.md) covers invited mailbox

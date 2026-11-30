@@ -12,6 +12,9 @@ routes = [
 [vars]
 SITE_ORIGIN = "https://lefthanddev.com"
 RAUTHY_URL = "https://login.lefthanddev.com/auth/v1"
+SETUP_ORIGIN = "https://login.lefthanddev.com"
+FIRST_PARTY_SIGNUP = "1"
+SIGNUP_NATIVE_FALLBACK = "1"
 STALWART_URL = "https://smtp.huffpalmer.fyi/jmap/"
 
 [[d1_databases]]

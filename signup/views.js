@@ -32,16 +32,43 @@ export function page(title, body, status = 200) {
       'Content-Type': 'text/html; charset=utf-8',
       'Content-Security-Policy': "default-src 'none'; style-src 'self'; script-src 'self'; font-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
       'Cache-Control': 'no-store',
-      'Referrer-Policy': 'no-referrer',
+      // Native form POSTs need the same-origin Origin header. Keep referrers on this site.
+      'Referrer-Policy': 'same-origin',
       'X-Content-Type-Options': 'nosniff',
       'X-Robots-Tag': 'noindex',
     },
   });
 }
 
-export function signupPage(error = '') {
+export function escapeHtml(value) {
+  return String(value).replace(/[&<>"']/g, character => (
+    { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[character]
+  ));
+}
+
+export function signupPage(error = '', options = null) {
+  if (options) {
+    const { source, path, kind, pilot } = options;
+    const alternate = kind === 'personal' ? 'branded' : 'personal';
+    const alternateUrl = '/signup/?' + new URLSearchParams({ source, return: path, kind: alternate, ...(pilot ? { pilot: '1' } : {}) });
+    return page('Create a LeftHandDev account', `
+<p>Use one account across LeftHandDev apps.</p>
+<p><a href="${escapeHtml(alternateUrl)}">${kind === 'personal' ? 'Choose a @lefthanddev.com address' : 'Sign up with an email you already own'}</a></p>
+${error ? `<p role="alert">${escapeHtml(error)}</p>` : ''}
+<form method="post" action="/signup">
+<input type="hidden" name="source" value="${escapeHtml(source)}">
+<input type="hidden" name="return" value="${escapeHtml(path)}">
+<input type="hidden" name="kind" value="${kind}">
+${pilot ? '<input type="hidden" name="pilot" value="1">' : ''}
+${kind === 'branded' ? `<label for="name">Choose your address</label>
+<div class="address"><input id="name" name="name" autocomplete="username" spellcheck="false" autocapitalize="none" required minlength="3" maxlength="30" aria-describedby="address-domain"><span id="address-domain">@lefthanddev.com</span></div>` : ''}
+<label for="email">${kind === 'personal' ? 'Email address' : 'Recovery email'}</label>
+<input id="email" name="email" type="email" autocomplete="email" required maxlength="254">
+<button>Send verification email</button></form>`, error ? 400 : 200);
+  }
   return page('Create a LeftHandDev account', `
 <p>Use one account to sign in to LeftHandDev apps. Your new address forwards setup and recovery email to an inbox you already use.</p>
+<p><a href="https://login.lefthanddev.com/auth/v1/users/register">Sign up with an email you already own</a>.</p>
 ${error ? `<p role="alert">${error}</p>` : ''}
 <form method="post" action="/signup">
 <label for="name">Choose your address</label>
