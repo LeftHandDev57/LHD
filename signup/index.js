@@ -1,3 +1,5 @@
+import { handleRecovery } from './recovery.js';
+import { hex, readForm, sha256 } from './request.js';
 import { destination } from './destination.js';
 import { handleSetup } from './setup.js';
 import { AddressUnavailable, assertRauthyAddressAvailable, createRauthyAccount, ensureAlias } from './provision.js';
@@ -10,36 +12,6 @@ const lifetime = 30 * 60 * 1000;
 const leaseDuration = 90 * 1000;
 const generic = 'We couldn’t finish that request. Try again in a moment.';
 const unavailable = () => page('Address unavailable', '<p>Choose another LeftHandDev address or sign in to an existing account.</p><p><a href="/signup">Back to signup</a></p>', 409);
-
-function hex(bytes) {
-  return Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
-}
-
-async function sha256(value) {
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value));
-  return hex(new Uint8Array(digest));
-}
-
-async function form(request) {
-  if (!request.headers.get('Content-Type')?.startsWith('application/x-www-form-urlencoded')) {
-    return null;
-  }
-  const reader = request.body?.getReader();
-  if (!reader) return null;
-  const decoder = new TextDecoder();
-  let body = '';
-  let length = 0;
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (done) return new URLSearchParams(body + decoder.decode());
-    length += value.length;
-    if (length > 2048) {
-      await reader.cancel();
-      return null;
-    }
-    body += decoder.decode(value, { stream: true });
-  }
-}
 
 function signupOptions(env, fields) {
   if (env.FIRST_PARTY_SIGNUP !== '1' ||
@@ -166,6 +138,20 @@ async function confirm(env, fields) {
   }
 }
 
+const accountPaths = {
+  '/signup/sign-in': '/auth/v1/account',
+};
+
+function accountRedirect(env, path) {
+  const url = env.SETUP_ORIGIN || env.RAUTHY_URL;
+  const authOrigin = URL.canParse(url) ? new URL(url) : null;
+  if (authOrigin?.protocol !== 'https:') return page('Account service unavailable', '<p>Try again in a moment.</p>', 503);
+  return new Response(null, {
+    status: 302,
+    headers: { Location: authOrigin.origin + path, 'Cache-Control': 'no-store' },
+  });
+}
+
 export default {
   async fetch(request, env) {
     const { pathname, origin, searchParams } = new URL(request.url);
@@ -180,8 +166,17 @@ export default {
         : request;
       const setup = await handleSetup(setupRequest, env);
       if (setup) return setup;
+      if (activationProxy) {
+        const recovery = await handleRecovery(setupRequest, env, new URL(setupRequest.url));
+        if (recovery) return recovery;
+      }
     }
+    const recovery = await handleRecovery(request, env, new URL(request.url));
+    if (recovery) return recovery;
     if (request.method === 'GET') {
+      if (Object.hasOwn(accountPaths, pathname) && (origin === env.SITE_ORIGIN || origin === env.SETUP_ORIGIN)) {
+        return accountRedirect(env, accountPaths[pathname]);
+      }
       if (pathname === '/signup/' || pathname === '/signup') return signupPage('', signupOptions(env, searchParams));
       if (pathname === '/signup/style.css') return style();
       if (pathname === '/signup/verify.js') return verifyScript();
@@ -192,7 +187,7 @@ export default {
         return new Response('This form must be submitted from LeftHandDev.', { status: 403 });
       }
       try {
-        const fields = await form(request);
+        const fields = await readForm(request);
         if (!fields) return new Response('Invalid form submission.', { status: 400 });
         if (pathname === '/signup') return await sendVerification(env, request, fields);
         return await confirm(env, fields);

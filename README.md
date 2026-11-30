@@ -94,9 +94,26 @@ for Rauthy WebAuthn. In production, Traefik sends new-user activation links to
 `/signup/setup` with the proof in the URL fragment, then proxies the setup page, script,
 stylesheet, and form submissions to the Worker. The Worker calls Rauthy's JSON activation
 API directly. `SIGNUP_NATIVE_FALLBACK=1` preserves Rauthy-managed invitations that did not
-originate in LHD signup. Ordinary password resets keep their existing route. Preserve the
-existing issuer and passkey RP ID. Integrated app entry points use
+originate in LHD signup. Preserve the existing issuer and passkey RP ID. Integrated app
+entry points use
 `LHD_FIRST_PARTY_SIGNUP=1`, and normal sign-in resumes after setup.
+
+### First-party password recovery
+
+With `LHD_PASSWORD_RECOVERY=1` and `FIRST_PARTY_SIGNUP=1`, `/signup/forgot`
+requests a reset through Rauthy's public API. The browser solves Rauthy's
+proof of work, and the page shows the same confirmation for all addresses.
+Rauthy issues the email, enforces the password policy and link expiry, and
+requires an existing passkey when the account has one.
+
+Production Traefik on the issuer redirects browser GET requests for
+`/auth/v1/users/<user>/reset/<token>?type=password_reset` to
+`/signup/setup?reset=1#reset.<user>.<token>`. Match the same user and token
+formats as the new-user activation router. JSON API requests and regular
+sign-in go to Rauthy. The issuer routes `/signup/forgot`, `/signup/forgot.js`, and
+`/signup/forgot/challenge` through the existing `/signup/_activation` Worker
+proxy on the issuer so an expired link can lead to a fresh request. Keep the
+reset page on the existing WebAuthn origin.
 
 ## LHD Mail pilot
 

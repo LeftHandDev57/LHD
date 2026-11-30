@@ -17,13 +17,24 @@ function environment(t, overrides = {}) {
   const email = [];
   const routes = [];
   const accounts = new Set();
-  const state = { rauthyUnavailable: false, credentialWrites: 0 };
+  const state = { rauthyUnavailable: false, credentialWrites: 0, reservations: [], resetRequests: [] };
   const user = 'createdrauthyuser';
   const token = 'a'.repeat(64);
   const proof = '__Host-rauthy-pwd-reset=encoded%2Bvalue==';
   const issuer = 'https://login.example';
+  const pow = '1:19:1600000000:proof:0';
   t.mock.method(globalThis, 'fetch', async (url, request) => {
     assert.equal(request.redirect, 'manual');
+    if (url.startsWith('https://relay.example/activation/')) {
+      assert.equal(request.headers.Authorization, 'Bearer test-relay');
+      if (request.method === 'PUT') {
+        state.reservations.push(JSON.parse(request.body).address);
+        return new Response(null, { status: 204 });
+      }
+      assert.equal(request.method, 'GET');
+      assert.ok(url.endsWith('/' + user));
+      return Response.json({ token });
+    }
     if (url.endsWith('/jmap/')) {
       const [[method, args, id]] = JSON.parse(request.body).methodCalls;
       const result = method === 'x:Domain/get'
@@ -31,6 +42,17 @@ function environment(t, overrides = {}) {
         : { created: { signup: { id: 'route' } } };
       if (method === 'x:MailingList/set') routes.push(args.create.signup);
       return Response.json({ methodResponses: [[method, result, id]] });
+    }
+    if (url === issuer + '/auth/v1/pow') {
+      assert.equal(request.method, 'POST');
+      return new Response(pow.slice(0, -1));
+    }
+    if (url === issuer + '/auth/v1/users/request_reset') {
+      assert.equal(request.method, 'POST');
+      const input = JSON.parse(request.body);
+      assert.deepEqual(input, { email: input.email, pow });
+      state.resetRequests.push(input.email);
+      return new Response(null, { status: 200 });
     }
     if (url === issuer + '/auth/v1/users/' + user + '/reset/' + token) {
       assert.equal(request.headers.Accept, 'application/json');
@@ -42,7 +64,11 @@ function environment(t, overrides = {}) {
       assert.equal(request.method, 'PUT');
       assert.equal(request.headers.Cookie, proof);
       assert.equal(request.headers['x-pwd-csrf-token'], 'test-csrf');
-      assert.equal(JSON.parse(request.body).magic_link_id, token);
+      const input = JSON.parse(request.body);
+      assert.equal(input.magic_link_id, token);
+      if (state.passkeyRequired && input.mfa_code !== 'a'.repeat(48)) {
+        return Response.json({ message: 'MFA code is missing' }, { status: 400 });
+      }
       state.credentialWrites += 1;
       return new Response(null, { status: 202, headers: { Location: 'https://attacker.example/' } });
     }
@@ -82,7 +108,7 @@ function environment(t, overrides = {}) {
     fields ? { method: 'POST', body: new URLSearchParams(fields), headers: {
       Origin: from, ...(cookie ? { Cookie: cookie } : {}),
     } } : {}), env);
-  return { accounts, code, db, email, get, post, proof, routes, setup, state, token, user };
+  return { accounts, code, db, email, get, post, pow, proof, routes, setup, state, token, user };
 }
 
 test('verifies recovery first, provisions once, and keeps the password with Rauthy', async t => {
@@ -205,4 +231,53 @@ test('an untracked setup link can resume the Rauthy-managed invitation route', a
   const update = await app.setup('/signup/setup', { user: app.user, token: app.token, action: 'password' });
   assert.equal(update.status, 410);
   assert.equal(app.state.credentialWrites, 0);
+});
+
+test('signup exposes first-party recovery and keeps password reset requests private', async t => {
+  const app = environment(t, { FIRST_PARTY_SIGNUP: '1', LHD_PASSWORD_RECOVERY: '1', SETUP_ORIGIN: 'https://login.example' });
+  const landing = await app.get('/signup');
+  assert.match(await landing.text(), /href="\/signup\/forgot">Forgot password\?/);
+  const forgot = await app.get('/signup/forgot?next=https://outside.example/');
+  assert.equal(forgot.status, 200);
+  assert.equal(forgot.headers.get('Location'), null);
+  assert.equal(forgot.headers.get('Cache-Control'), 'no-store');
+  assert.match(await forgot.text(), /Send reset link/);
+  assert.equal((await app.get('/signup/_activation/signup/forgot')).status, 200);
+  const challenge = await app.post('/signup/forgot/challenge', {});
+  assert.equal(await challenge.text(), app.pow.slice(0, -1));
+  const fields = { email: ' First@Example.com ', pow: app.pow };
+  assert.equal((await app.post('/signup/forgot', fields, 'https://outside.example')).status, 403);
+  app.accounts.add('first@example.com');
+  const known = await app.post('/signup/forgot', fields);
+  const unknown = await app.post('/signup/forgot', { ...fields, email: 'unknown@example.com' });
+  assert.equal(known.status, 200);
+  assert.equal(unknown.status, 200);
+  assert.equal(await known.text(), await unknown.text());
+  assert.deepEqual(app.state.resetRequests, ['first@example.com', 'unknown@example.com']);
+  assert.equal((await app.get('/signup/sign-in')).headers.get('Location'),
+    'https://login.example/auth/v1/account');
+  assert.equal(app.email.length, 0);
+});
+
+test('a recovery email opens a first-party form and preserves Rauthy passkey protection', async t => {
+  const app = environment(t, { FIRST_PARTY_SIGNUP: '1', LHD_PASSWORD_RECOVERY: '1', SETUP_ORIGIN: 'https://login.example' });
+  const link = await app.setup(`/auth/v1/users/${app.user}/reset/${app.token}?type=password_reset`);
+  assert.equal(link.status, 303);
+  assert.equal(link.headers.get('Location'), `/signup/setup?reset=1#reset.${app.user}.${app.token}`);
+  assert.match(await (await app.setup('/signup/setup?reset=1')).text(), /Reset your password/);
+  const data = { user: app.user, token: app.token };
+  const start = await app.setup('/signup/setup', { ...data, action: 'reset-begin' });
+  assert.match(await start.text(), /Choose a new password/);
+  const cookie = start.headers.getSetCookie()[0].split(';', 1)[0];
+  const credentials = { ...data, action: 'reset-password', csrf: 'test-csrf', password: 'testing-password', confirm: 'testing-password' };
+  assert.equal((await app.setup('/signup/setup', credentials)).status, 403);
+  assert.equal((await app.setup('/signup/setup', credentials, cookie, 'https://outside.example')).status, 403);
+  app.state.passkeyRequired = true;
+  assert.equal((await app.setup('/signup/setup', credentials, cookie)).status, 409);
+  assert.equal(app.state.credentialWrites, 0);
+  const done = await app.setup('/signup/setup', { ...credentials, mfa_code: 'a'.repeat(48) }, cookie);
+  assert.equal(done.status, 200);
+  assert.equal(done.headers.get('Location'), null);
+  assert.match(done.headers.getSetCookie()[0], /Max-Age=0/);
+  assert.equal(app.state.credentialWrites, 1);
 });

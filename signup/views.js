@@ -5,7 +5,8 @@ const css = `
 *{box-sizing:border-box}
 body{margin:0;background:linear-gradient(var(--grid) 1px,transparent 1px),linear-gradient(90deg,var(--grid) 1px,transparent 1px),var(--paper);background-size:24px 24px;color:var(--ink);font:1.05rem/1.55 Bricolage,system-ui,sans-serif}
 header,main{max-width:38rem;margin:auto;padding-inline:1rem}
-header{display:flex;justify-content:space-between;gap:1rem;padding-top:2rem;font-weight:650}
+header{display:flex;flex-wrap:wrap;justify-content:space-between;gap:.5rem 1rem;padding-top:2rem;font-weight:650}
+header nav{display:flex;flex-wrap:wrap;gap:.5rem 1rem}
 main{margin-block:clamp(2rem,9vw,5rem)}
 section{background:var(--card);padding:clamp(1.25rem,5vw,2.75rem);border-inline-start:5px solid var(--accent);box-shadow:0 14px 38px -24px #17142599}
 h1{line-height:1.05;margin:0 0 1rem;font-size:clamp(2rem,6vw,3.05rem);text-wrap:balance}
@@ -21,11 +22,13 @@ button{margin-top:1.25rem;background:var(--ink);color:var(--paper);border:0;bord
 :focus-visible{outline:3px solid var(--accent);outline-offset:3px}
 `;
 
-export function page(title, body, status = 200) {
+export function page(title, body, status = 200, accountLinks = false) {
   return new Response(`<!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${title} | Left Hand Dev</title><link rel="icon" href="/favicon.svg"><link rel="stylesheet" href="/signup/style.css">
-<header><a href="/">Left Hand Dev</a><a href="https://login.lefthanddev.com/auth/v1/account">Sign in</a></header>
+<header><a href="/">Left Hand Dev</a>${accountLinks
+  ? '<nav aria-label="Account"><a href="/signup/sign-in">Sign in</a><a href="/signup/forgot">Forgot password?</a></nav>'
+  : '<a href="https://login.lefthanddev.com/auth/v1/account">Sign in</a>'}</header>
 <main><section><h1>${title}</h1>${body}</section></main></html>`, {
     status,
     headers: {
@@ -64,7 +67,7 @@ ${kind === 'branded' ? `<label for="name">Choose your address</label>
 <div class="address"><input id="name" name="name" autocomplete="username" spellcheck="false" autocapitalize="none" required minlength="3" maxlength="30" aria-describedby="address-domain"><span id="address-domain">@lefthanddev.com</span></div>` : ''}
 <label for="email">${kind === 'personal' ? 'Email address' : 'Recovery email'}</label>
 <input id="email" name="email" type="email" autocomplete="email" required maxlength="254">
-<button>Send verification email</button></form>`, error ? 400 : 200);
+<button>Send verification email</button></form>`, error ? 400 : 200, true);
   }
   return page('Create a LeftHandDev account', `
 <p>Use one account to sign in to LeftHandDev apps. Your new address forwards setup and recovery email to an inbox you already use.</p>
@@ -76,7 +79,7 @@ ${error ? `<p role="alert">${error}</p>` : ''}
 <label for="email">Recovery email</label>
 <input id="email" name="email" type="email" autocomplete="email" required maxlength="254">
 <small>Use an inbox you can open now.</small>
-<button>Send verification email</button></form>`, error ? 400 : 200);
+<button>Send verification email</button></form>`, error ? 400 : 200, true);
 }
 
 export const verificationPage = (error = '', status = 200) => page('Verify your email', `
