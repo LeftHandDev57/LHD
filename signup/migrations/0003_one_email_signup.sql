@@ -1,0 +1,1 @@
+ALTER TABLE signups ADD COLUMN one_email INTEGER NOT NULL DEFAULT 0 CHECK (one_email IN (0, 1));

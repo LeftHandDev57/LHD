@@ -1,0 +1,22 @@
+async function relay(env, path, method, body) {
+  if (!env.ACTIVATION_RELAY_URL || !env.ACTIVATION_RELAY_KEY) throw new Error('Activation relay is not configured');
+  return fetch(env.ACTIVATION_RELAY_URL + path, {
+    method, redirect: 'manual', signal: AbortSignal.timeout(4000),
+    headers: { Authorization: 'Bearer ' + env.ACTIVATION_RELAY_KEY, 'Content-Type': 'application/json' },
+    ...(body ? { body: JSON.stringify(body) } : {}),
+  });
+}
+
+export async function reserveActivation(env, signup, address) {
+  const result = await relay(env, '/activation/' + signup.id, 'PUT', { address });
+  if (result.status !== 204) throw new Error('Activation reservation failed');
+}
+
+export async function activationToken(env, signup) {
+  const response = await relay(env, '/activation/' + signup.id + '/' + signup.rauthy_id, 'GET');
+  if (response.status === 404) return null;
+  if (!response.ok) throw new Error('Activation lookup failed');
+  const { token } = await response.json();
+  if (typeof token !== 'string' || !/^[A-Za-z0-9]{64}$/.test(token)) throw new Error('Invalid activation receipt');
+  return token;
+}

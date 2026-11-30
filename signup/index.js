@@ -1,11 +1,12 @@
 import { handleRecovery } from './recovery.js';
-import { hex, readForm, sha256 } from './request.js';
+import { reserveActivation } from './activation-relay.js';
 import { destination } from './destination.js';
+import { hex, readForm, sha256 } from './request.js';
 import { handleSetup } from './setup.js';
 import { AddressUnavailable, assertRauthyAddressAvailable, createRauthyAccount, ensureAlias } from './provision.js';
 import { escapeHtml, page, signupPage, style, verificationPage, verifyScript } from './views.js';
 
-const reserved = new Set('abuse account accounts admin administrator billing contact help hostmaster info lefthanddev lhd-signup-service login mail no-reply noreply postmaster root security signup support webmaster www'.split(' '));
+const reserved = new Set('abuse account accounts admin administrator auth billing contact help hostmaster info lefthanddev lhd-signup-service login mail no-reply noreply postmaster root security signup support webmaster www'.split(' '));
 const namePattern = /^[a-z0-9]+(?:[.-][a-z0-9]+)*$/;
 const emailPattern = /^[a-z0-9_!#$%&'*+/=?^`{|}~-]+(?:\.[a-z0-9_!#$%&'*+/=?^`{|}~-]+)*@(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i;
 const lifetime = 30 * 60 * 1000;
@@ -26,6 +27,8 @@ async function sendVerification(env, request, fields) {
   const kind = options?.kind ?? 'branded';
   const name = (fields.get('name') ?? '').trim().toLowerCase();
   const email = (fields.get('email') ?? '').trim().toLowerCase();
+  const oneEmail = Boolean(options && env.LHD_ONE_EMAIL_SIGNUP === '1' &&
+    (!env.LHD_ONE_EMAIL_CANARY_EMAILS || env.LHD_ONE_EMAIL_CANARY_EMAILS.split(',').includes(email)));
   if (options?.pilot && email !== env.FIRST_PARTY_CANARY_EMAIL) {
     return signupPage('Use the email address reserved for this pilot.', options);
   }
@@ -50,8 +53,8 @@ async function sendVerification(env, request, fields) {
   const id = crypto.randomUUID();
   const now = Date.now();
   await env.SIGNUPS.prepare('DELETE FROM signups WHERE verified_at IS NULL AND expires_at < ?').bind(now).run();
-  const extraColumns = options ? ', kind, source, return_path' : '';
-  const extraParams = options ? ', ?, ?, ?' : '';
+  const extraColumns = (options ? ', kind, source, return_path' : '') + (oneEmail ? ', one_email' : '');
+  const extraParams = (options ? ', ?, ?, ?' : '') + (oneEmail ? ', 1' : '');
   const details = options ? [kind, options.source, options.path] : [];
   const signupName = kind === 'personal' ? email : name;
   const inserted = await env.SIGNUPS.prepare(`INSERT INTO signups
@@ -65,7 +68,7 @@ async function sendVerification(env, request, fields) {
 
   try {
     await env.EMAIL.send({
-      from: { email: 'contact@lefthanddev.com', name: 'Left Hand Dev Accounts' },
+      from: { email: oneEmail ? 'auth@lefthanddev.com' : 'contact@lefthanddev.com', name: 'Left Hand Dev Accounts' },
       to: email,
       subject: 'Verify your LeftHandDev account',
       text: `Confirm your request for ${kind === 'personal' ? email : name + '@lefthanddev.com'}:\n\n${env.SITE_ORIGIN}/signup/verify#${code}\n\nThis link expires in 30 minutes. Verification code: ${code}\n\nIf you didn’t request an account, you can ignore this email.`,
@@ -77,14 +80,34 @@ async function sendVerification(env, request, fields) {
   return page('Check your inbox', '<p>Open the verification email to continue creating your account.</p>');
 }
 
-function finish(signup) {
+function finish(env, signup, code) {
+  if (signup.one_email === 1) {
+    if (signup.completed_at) return page('Account setup complete', '<p>Sign in to your LeftHandDev account.</p>');
+    return new Response(null, {
+      status: 303,
+      headers: { Location: env.SETUP_ORIGIN + '/signup/setup#verified.' + code, 'Cache-Control': 'no-store' },
+    });
+  }
   return page('Set up your new login', `<p>Your account address is <strong>${escapeHtml(addressOf(signup))}</strong>.</p>
 <p>Check your recovery inbox for the LeftHandDev setup email. Open it and choose a password or passkey for your account.</p>`);
 }
 
+function verificationView(env, error = '', status = 200) {
+  const response = verificationPage(error, status);
+  if (env.SETUP_ORIGIN) {
+    const setup = new URL(env.SETUP_ORIGIN);
+    if (setup.protocol === 'https:' && setup.origin === env.SETUP_ORIGIN) {
+      const csp = response.headers.get('Content-Security-Policy');
+      response.headers.set('Content-Security-Policy',
+        csp.replace("form-action 'self'", "form-action 'self' " + setup.origin));
+    }
+  }
+  return response;
+}
+
 async function confirm(env, fields) {
   const code = (fields.get('code') ?? '').trim();
-  if (!/^[a-f0-9]{64}$/.test(code)) return verificationPage('Enter the code from your email.', 400);
+  if (!/^[a-f0-9]{64}$/.test(code)) return verificationView(env, 'Enter the code from your email.', 400);
   const hash = await sha256(code);
   const now = Date.now();
   const lookup = env.SIGNUPS.prepare('SELECT * FROM signups WHERE token_hash = ? AND expires_at >= ?').bind(hash, now);
@@ -92,7 +115,7 @@ async function confirm(env, fields) {
   if (!existing) {
     return page('Verification link expired', '<p><a href="/signup">Start signup again</a> to get a new link.</p>', 410);
   }
-  if (existing.rauthy_id) return finish(existing);
+  if (existing.rauthy_id) return finish(env, existing, code);
 
   const lease = crypto.randomUUID();
   const result = await env.SIGNUPS.prepare(`UPDATE OR IGNORE signups SET
@@ -101,8 +124,8 @@ async function confirm(env, fields) {
     .bind(now, now + 24 * 60 * 60 * 1000, lease, now + leaseDuration, existing.id, now).run();
   if (!result.meta.changes) {
     const current = await lookup.first();
-    if (current?.rauthy_id) return finish(current);
-    if (current?.lease_until >= now) return verificationPage('Account setup is in progress. Try again in a moment.', 409);
+    if (current?.rauthy_id) return finish(env, current, code);
+    if (current?.lease_until >= now) return verificationView(env, 'Account setup is in progress. Try again in a moment.', 409);
     return unavailable();
   }
 
@@ -116,11 +139,15 @@ async function confirm(env, fields) {
       await env.SIGNUPS.prepare('UPDATE signups SET alias_id = ? WHERE id = ? AND lease = ?')
         .bind(aliasId, existing.id, lease).run();
     }
+    if (existing.one_email === 1) {
+      stage = 'activation reservation';
+      await reserveActivation(env, existing, address);
+    }
     stage = 'Rauthy account creation';
     const accountId = await createRauthyAccount(env, address);
     await env.SIGNUPS.prepare('UPDATE signups SET rauthy_id = ? WHERE id = ? AND lease = ?')
       .bind(accountId, existing.id, lease).run();
-    return finish(existing);
+    return finish(env, existing, code);
   } catch (error) {
     if (error instanceof AddressUnavailable && !existing.alias_id) {
       await env.SIGNUPS.prepare('DELETE FROM signups WHERE id = ? AND lease = ? AND alias_id IS NULL')
@@ -131,7 +158,7 @@ async function confirm(env, fields) {
       /^(Rauthy ((lookup|account creation) failed: \d+|service key missing)|Stalwart (request failed: \d+|rejected x:\w+\/\w+|did not create the forwarding address)|LeftHandDev mail domain is missing)$/.test(error.message)
       ? error.message : error?.name;
     console.error('Signup provisioning needs attention', existing.id, stage, reason);
-    return verificationPage(generic, 503);
+    return verificationView(env, generic, 503);
   } finally {
     await env.SIGNUPS.prepare('UPDATE signups SET lease = NULL, lease_until = NULL WHERE id = ? AND lease = ?')
       .bind(existing.id, lease).run();
@@ -180,7 +207,7 @@ export default {
       if (pathname === '/signup/' || pathname === '/signup') return signupPage('', signupOptions(env, searchParams));
       if (pathname === '/signup/style.css') return style();
       if (pathname === '/signup/verify.js') return verifyScript();
-      if (pathname === '/signup/verify') return verificationPage();
+      if (pathname === '/signup/verify') return verificationView(env);
     }
     if (request.method === 'POST' && ['/signup', '/signup/verify'].includes(pathname)) {
       if (origin !== env.SITE_ORIGIN || request.headers.get('Origin') !== origin) {

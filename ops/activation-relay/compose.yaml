@@ -1,0 +1,35 @@
+name: lhd-activation
+
+services:
+  relay:
+    build: .
+    restart: unless-stopped
+    env_file: relay.env
+    environment:
+      ACTIVATION_RELAY_DB: /data/receipts.sqlite3
+      RAUTHY_ISSUER: https://login.lefthanddev.com/auth/v1
+      RAUTHY_SMTP_FROM: auth@lefthanddev.com
+      SMTP_BIND: 172.23.254.2
+      API_BIND: 0.0.0.0
+    volumes:
+      - receipts:/data
+    networks:
+      private:
+        ipv4_address: 172.23.254.2
+      frontend:
+        aliases: [lhd-activation-api]
+    mem_limit: 128m
+
+networks:
+  private:
+    name: lhd-activation-private
+    internal: true
+    ipam:
+      config:
+        - subnet: 172.23.254.0/29
+  frontend:
+    external: true
+    name: pangolin_frontend
+
+volumes:
+  receipts:

@@ -13,6 +13,9 @@ function environment(t, overrides = {}) {
   if (overrides.FIRST_PARTY_SIGNUP) {
     db.exec(readFileSync(new URL('./migrations/0002_first_party_signup.sql', import.meta.url), 'utf8'));
   }
+  if (overrides.LHD_ONE_EMAIL_SIGNUP) {
+    db.exec(readFileSync(new URL('./migrations/0003_one_email_signup.sql', import.meta.url), 'utf8'));
+  }
   t.after(() => db.close());
   const email = [];
   const routes = [];
@@ -232,6 +235,56 @@ test('an untracked setup link can resume the Rauthy-managed invitation route', a
   assert.equal(update.status, 410);
   assert.equal(app.state.credentialWrites, 0);
 });
+
+test('a one-email rollout pilot preserves standard signup for other addresses', async t => {
+  const app = environment(t, {
+    FIRST_PARTY_SIGNUP: '1', LHD_ONE_EMAIL_SIGNUP: '1', LHD_ONE_EMAIL_CANARY_EMAILS: 'pilot@example.com',
+  });
+  assert.equal((await app.post('/signup', { kind: 'personal', email: 'ordinary@example.com' })).status, 200);
+  assert.equal((await app.post('/signup', { kind: 'personal', email: 'pilot@example.com' })).status, 200);
+  assert.deepEqual(app.email.map(message => message.from.email), ['contact@lefthanddev.com', 'auth@lefthanddev.com']);
+  assert.equal((await app.post('/signup', { kind: 'branded', name: 'auth', email: 'other@example.com' })).status, 400);
+});
+
+for (const kind of ['personal', 'branded']) {
+  test(`${kind} one-email signup moves a verified inbox directly into setup`, async t => {
+    const app = environment(t, {
+      FIRST_PARTY_SIGNUP: '1',
+      LHD_ONE_EMAIL_SIGNUP: '1',
+      SETUP_ORIGIN: 'https://login.example',
+      ACTIVATION_RELAY_URL: 'https://relay.example',
+      ACTIVATION_RELAY_KEY: 'test-relay',
+    });
+    const saved = await app.post('/signup', {
+      kind, name: 'teacher', email: 'teacher@example.com', source: 'officecraft',
+    });
+    assert.equal(saved.status, 200);
+    assert.equal(app.email.length, 1);
+    assert.equal(app.email[0].from.email, 'auth@lefthanddev.com');
+    assert.equal(app.state.reservations.length, 0);
+    assert.equal(app.accounts.size, 0);
+    const code = app.code();
+    const requestSetup = cookie => app.setup('/signup/setup', { action: 'verified-begin', code }, cookie);
+    assert.equal((await requestSetup()).status, 410);
+    const verifyPage = await app.get('/signup/verify');
+    assert.match(verifyPage.headers.get('Content-Security-Policy'), /form-action 'self' https:\/\/login\.example/);
+    const verified = await app.post('/signup/verify', { code });
+    assert.equal(verified.status, 303);
+    assert.equal(verified.headers.get('Location'), 'https://login.example/signup/setup#verified.' + code);
+    assert.deepEqual(app.state.reservations, [kind === 'personal' ? 'teacher@example.com' : 'teacher@lefthanddev.com']);
+    assert.equal(app.routes.length, kind === 'branded' ? 1 : 0);
+    const start = await requestSetup();
+    assert.match(await start.text(), /Set up your LeftHandDev account/);
+    const cookie = start.headers.getSetCookie()[0].split(';', 1)[0];
+    const done = await app.setup('/signup/setup', {
+      user: app.user, token: app.token, csrf: 'test-csrf', action: 'password',
+      password: 'test-password', confirm: 'test-password',
+    }, cookie);
+    assert.equal(done.headers.get('Location'), 'https://officecraft.lefthanddev.com/account');
+    assert.equal((await requestSetup()).status, 410);
+    assert.equal(app.email.length, 1);
+  });
+}
 
 test('signup exposes first-party recovery and keeps password reset requests private', async t => {
   const app = environment(t, { FIRST_PARTY_SIGNUP: '1', LHD_PASSWORD_RECOVERY: '1', SETUP_ORIGIN: 'https://login.example' });

@@ -94,9 +94,35 @@ for Rauthy WebAuthn. In production, Traefik sends new-user activation links to
 `/signup/setup` with the proof in the URL fragment, then proxies the setup page, script,
 stylesheet, and form submissions to the Worker. The Worker calls Rauthy's JSON activation
 API directly. `SIGNUP_NATIVE_FALLBACK=1` preserves Rauthy-managed invitations that did not
-originate in LHD signup. Preserve the existing issuer and passkey RP ID. Integrated app
-entry points use
+originate in LHD signup. Preserve the existing issuer and passkey RP ID. Integrated app entry points use
 `LHD_FIRST_PARTY_SIGNUP=1`, and normal sign-in resumes after setup.
+
+### One-email signup
+
+With migration `0003_one_email_signup.sql` and `LHD_ONE_EMAIL_SIGNUP=1`, the
+Worker sends verification from `auth@lefthanddev.com` and records the chosen
+flow for the signup. After confirmation, it reserves a private activation
+receipt before creating the Rauthy account. The browser returns to the setup
+origin and uses the verified signup to start Rauthy's password or passkey API.
+
+The [activation relay](ops/activation-relay/) listens on the dedicated
+`lhd-activation-private` Docker network for Rauthy SMTP. It matches initial
+setup links against verified enrollment reservations and forwards other
+messages through Cloudflare SMTP over TLS. A private volume holds short-lived
+activation receipts. Use the configured Rauthy issuer and SMTP envelope sender.
+
+Production Traefik accepts GET and PUT receipt requests under
+`https://login.lefthanddev.com/lhd-activation/activation/`, strips
+`/lhd-activation`, and forwards the request to `lhd-activation-api:8080`.
+Set `ACTIVATION_RELAY_URL` to the HTTPS base URL and set the same
+`ACTIVATION_RELAY_KEY` as a Worker secret and in the relay's private environment.
+Keep `relay.env` outside version control.
+
+To pause new one-email enrollments, deploy the Worker with
+`LHD_ONE_EMAIL_SIGNUP=0`. Keep the relay and its key available to finish
+enrollments already marked for one-email setup. While validating a production
+pilot, `LHD_ONE_EMAIL_CANARY_EMAILS` accepts a comma-separated list of the
+controlled recovery addresses. Remove it to enable the flow for all addresses.
 
 ### First-party password recovery
 

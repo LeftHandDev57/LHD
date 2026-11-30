@@ -1,5 +1,7 @@
+import { activationToken } from './activation-relay.js';
 import { continuation } from './destination.js';
 import { recoveryEnabled } from './recovery.js';
+import { sha256 } from './request.js';
 import { escapeHtml, page } from './views.js';
 
 const emailLink = /^\/auth\/v1\/users\/([A-Za-z0-9]{8,64})\/reset\/([A-Za-z0-9]{64})$/;
@@ -15,6 +17,15 @@ async function findSignup(env, user) {
     'SELECT id, source, return_path, completed_at, expires_at, recovery_email FROM signups WHERE rauthy_id = ?',
   ).bind(user).first();
   return !env.FIRST_PARTY_CANARY_EMAIL || signup?.recovery_email === env.FIRST_PARTY_CANARY_EMAIL ? signup : null;
+}
+
+async function verifiedSignup(env, code) {
+  if (typeof code !== 'string' || !/^[a-f0-9]{64}$/.test(code)) return null;
+  const hash = await sha256(code);
+  return env.SIGNUPS.prepare(
+    'SELECT id, source, return_path, completed_at, expires_at, rauthy_id FROM signups ' +
+    'WHERE token_hash = ? AND one_email = 1 AND verified_at IS NOT NULL AND rauthy_id IS NOT NULL',
+  ).bind(hash).first();
 }
 
 const isPending = signup => signup && !signup.completed_at && signup.expires_at >= Date.now();
@@ -47,7 +58,7 @@ const hidden = (name, value) => `<input type="hidden" name="${name}" value="${es
 const setupLanding = () => firstPartyPage('Verify your email', `
 <p>Continue to finish setting up your LeftHandDev account.</p>
 <form method="post" action="${setupPath}">
-${hidden('action', 'begin')}${hidden('user', '')}${hidden('token', '')}
+${hidden('action', 'begin')}${hidden('user', '')}${hidden('token', '')}${hidden('code', '')}
 <button id="continue" disabled>Continue</button>
 </form><script src="/signup/setup.js" defer></script>`);
 const recoveryLanding = () => firstPartyPage('Reset your password', `
@@ -80,6 +91,12 @@ ${reset ? '' : '<button id="passkey" type="button" hidden>Set up a passkey</butt
 const script = `
 const parts = location.hash.slice(1).split('.');
 const next = document.getElementById('continue');
+if (next && parts.length === 2 && parts[0] === 'verified' && /^[a-f0-9]{64}$/.test(parts[1])) {
+  next.form.elements.namedItem('action').value = 'verified-begin';
+  next.form.elements.code.value = parts[1];
+  history.replaceState(null, '', location.pathname);
+  next.form.requestSubmit();
+}
 if (next && /^[A-Za-z0-9]{8,64}$/.test(parts[0]) && /^[A-Za-z0-9]{64}$/.test(parts[1]) && parts.length === 2) {
   next.form.elements.user.value = parts[0];
   next.form.elements.token.value = parts[1];
@@ -256,8 +273,23 @@ async function setupPost(request, env) {
   const data = await fields(request);
   if (!data) return expired();
   if (typeof data.action === 'string' && data.action.startsWith('reset-')) return recoveryPost(request, env, data);
-  if (typeof data.token !== 'string' || !/^[A-Za-z0-9]{64}$/.test(data.token)) return expired();
-  const signup = await findSignup(env, data.user);
+  let signup;
+  if (data.action === 'verified-begin') {
+    signup = await verifiedSignup(env, data.code);
+    if (!isPending(signup)) return expired();
+    let token;
+    for (let attempt = 0; attempt < 4 && !token; attempt++) {
+      if (attempt) await new Promise(resolve => setTimeout(resolve, 450));
+      token = await activationToken(env, signup);
+    }
+    if (!token) return firstPartyPage('Your email is verified',       `<p>We’re preparing your account.</p><form method="post" action="${setupPath}">${hidden('action', 'verified-begin')}${hidden('code', data.code)}<button>Try again</button></form>`, 503);
+    data.user = signup.rauthy_id;
+    data.token = token;
+    data.action = 'begin';
+  } else {
+    if (typeof data.token !== 'string' || !/^[A-Za-z0-9]{64}$/.test(data.token)) return expired();
+    signup = await findSignup(env, data.user);
+  }
   if (!signup && data.action === 'begin' && env.SIGNUP_NATIVE_FALLBACK === '1' &&
       /^[A-Za-z0-9]{8,64}$/.test(data.user)) {
     const original = '/auth/v1/users/' + data.user + '/reset/' + data.token +
