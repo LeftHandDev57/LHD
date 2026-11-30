@@ -29,12 +29,12 @@ function environment(t, overrides = {}) {
   const pow = '1:19:1600000000:proof:0';
   t.mock.method(globalThis, 'fetch', async (url, request) => {
     if (url === issuer + '/auth/v1/oidc/token') {
-      assert.equal(request.redirect, 'error');
+      assert.equal(request.redirect, 'manual');
       assert.match(request.body.get('code_verifier'), /^[a-f0-9]{64}$/);
       return Response.json({ access_token: request.body.get('code') });
     }
     if (url === issuer + '/auth/v1/oidc/userinfo') {
-      assert.equal(request.redirect, 'error');
+      assert.equal(request.redirect, 'manual');
       return Response.json({ sub: request.headers.Authorization === 'Bearer owner' ? 'owner-sub' : 'other-sub' });
     }
     assert.equal(request.redirect, 'manual');

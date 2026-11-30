@@ -76,6 +76,7 @@ export async function handleInviteAdmin(request, env, url) {
   if (!env.LHD_INVITE_ADMIN_SUB || !env.LHD_INVITE_OIDC_CLIENT || !env.LHD_INVITE_SESSION_KEY || env.LHD_INVITE_SESSION_KEY.length < 32) {
     return new Response('Not found', { status: 404 });
   }
+  let stage = 'session';
   try {
     const current = await session(request, env);
     const callback = env.SITE_ORIGIN + path + '/callback';
@@ -93,15 +94,17 @@ export async function handleInviteAdmin(request, env, url) {
     if (request.method === 'GET' && url.pathname === path + '/callback') {
       const code = url.searchParams.get('code');
       if (!current?.state || current.state !== url.searchParams.get('state') || !code) return denied();
+      stage = 'token exchange';
       const token = await fetch(env.RAUTHY_URL + '/oidc/token', {
-        method: 'POST', redirect: 'error', signal: AbortSignal.timeout(8000),
+        method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(8000),
         body: new URLSearchParams({ grant_type: 'authorization_code', code, client_id: env.LHD_INVITE_OIDC_CLIENT, redirect_uri: callback, code_verifier: current.verifier }),
       });
       if (!token.ok) return denied();
       const { access_token: accessToken } = await token.json();
       if (!accessToken) return denied();
+      stage = 'user info';
       const info = await fetch(env.RAUTHY_URL + '/oidc/userinfo', {
-        headers: { Authorization: 'Bearer ' + accessToken }, redirect: 'error', signal: AbortSignal.timeout(8000),
+        headers: { Authorization: 'Bearer ' + accessToken }, redirect: 'manual', signal: AbortSignal.timeout(8000),
       });
       if (!info.ok || (await info.json()).sub !== env.LHD_INVITE_ADMIN_SUB) return denied();
       return redirect(path, await seal(env, { sub: env.LHD_INVITE_ADMIN_SUB, exp: Date.now() + 1800000 }), 1800);
@@ -123,7 +126,8 @@ export async function handleInviteAdmin(request, env, url) {
     const limit = await env.SIGNUP_LIMIT.limit({ key: 'invite-admin:' + current.sub });
     if (!limit.success) return adminPage('Too many invitations', '<p>Wait a minute and try again.</p>', 429);
     return await sendInvite(env, email);
-  } catch {
+  } catch (error) {
+    console.error('Invite console error', stage, error?.name);
     return adminPage('Invitations temporarily unavailable', '<p><a href="/signup/admin">Try again</a></p>', 503);
   }
 }
