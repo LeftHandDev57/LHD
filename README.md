@@ -82,6 +82,14 @@ the sole callback `https://lefthanddev.com/signup/admin/callback`. Apply
 `0004_invites.sql` before deploying. Email invitations are stored in D1,
 and the signup code rechecks the invitation before creating an identity.
 
+The invitation sign-in theme is configured for `lhd-invite-admin` in
+production and `lhd-invite-admin-staging` in staging. Its client name is `LeftHandDev`, its home link returns to the
+invitation console, and it uses the LeftHandDev icon for its logo and favicon.
+Apply `ops/rauthy/invitation-sign-in-theme.json` with the target client ID and
+use `apple-touch-icon.png` for the two client images. This theme runs on the
+identity provider's existing origin and uses its normal WebAuthn and OIDC
+flow.
+
 The `signup/` Worker verifies the recovery inbox, provisions a Stalwart forwarding address,
 and creates a standard Rauthy user. Rauthy emails the password/passkey setup link through
 that address. Existing mail addresses and Rauthy accounts stay under their original owners.
