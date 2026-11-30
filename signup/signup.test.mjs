@@ -94,6 +94,7 @@ function environment(t, overrides = {}) {
     SIGNUP_LIMIT: { limit: async () => ({ success: true }) },
     RECOVERY_LIMIT: { limit: async () => ({ success: true }) },
     SITE_ORIGIN: origin,
+    LHD_PUBLIC_SIGNUP: '1',
     STALWART_URL: 'https://mail.example/jmap/',
     RAUTHY_URL: 'https://login.example/auth/v1',
     RAUTHY_KEY: 'test',
@@ -155,6 +156,25 @@ test('retries account creation using the already-created forwarding address', as
   app.state.rauthyUnavailable = false;
   assert.equal((await app.post('/signup/verify', { code })).status, 200);
   assert.equal(app.routes.length, 1);
+});
+
+test('invite-only signup verifies mailbox ownership and permits one account per invited address', async t => {
+  const app = environment(t, { FIRST_PARTY_SIGNUP: '1' });
+  await app.post('/signup', { kind: 'personal', email: 'pending@example.com' });
+  const pendingCode = app.code();
+  app.env.LHD_PUBLIC_SIGNUP = 'invite';
+  app.env.LHD_SIGNUP_INVITED_EMAILS = ' invited@example.com ';
+  assert.match(await (await app.get('/signup')).text(), /Signup is by invitation/);
+  const denied = await app.post('/signup', { kind: 'personal', email: 'outside@example.com' });
+  assert.equal(app.email.length, 1);
+  assert.equal((await app.post('/signup/verify', { code: pendingCode })).status, 403);
+  const allowed = await app.post('/signup', { kind: 'personal', email: 'INVITED@example.com' });
+  assert.equal(await denied.text(), await allowed.text());
+  assert.equal(app.email.length, 2);
+  assert.equal((await app.post('/signup/verify', { code: app.code() })).status, 200);
+  await app.post('/signup', { kind: 'branded', name: 'second-account', email: 'invited@example.com' });
+  assert.equal((await app.post('/signup/verify', { code: app.code() })).status, 409);
+  assert.equal(app.accounts.size, 1);
 });
 
 test('paused signup blocks new accounts and allows already-created accounts to finish setup', async t => {

@@ -63,11 +63,15 @@ scratch files such as `.wrangler/` or `.playwright-cli/`.
 
 ## Account signup
 
-Production public signup is paused with `LHD_PUBLIC_SIGNUP=0`. The Worker
-blocks signup requests and verification links that would create a new account.
-Users who already have an identity can finish setup, sign in, or reset their
-password. Rauthy's native self-registration is disabled separately. Changing
-the Worker flag to `1` and redeploying reopens the first-party signup form.
+Production uses invite-only signup with `LHD_PUBLIC_SIGNUP=invite`. Store the
+comma-separated addresses of intended invitees in the Worker secret
+`LHD_SIGNUP_INVITED_EMAILS`. An empty or missing list admits nobody. Share the
+normal `/signup` link with invitees. Each must verify the exact invited email
+address before creating either a personal or a branded account. The Worker
+checks the list again at verification, so removing an address revokes an
+unused invitation. People with an existing identity can finish account setup,
+sign in, and reset their passwords. Rauthy's native self-registration is off.
+Use `LHD_PUBLIC_SIGNUP=0` to pause all new signup or `1` for open signup.
 
 The `signup/` Worker verifies the recovery inbox, provisions a Stalwart forwarding address,
 and creates a standard Rauthy user. Rauthy emails the password/passkey setup link through
@@ -151,3 +155,20 @@ reset page on the existing WebAuthn origin.
 
 The [LHD Mail pilot runbook](ops/lhd-mail/README.md) covers invited mailbox
 activation, shared sign-in, and recovery forwarding.
+
+## LeftHandCloud staging
+
+The staging welcome page is served at `http://localhost:19200/welcome/` through
+the NAS SSH forward. Serve `ops/lefthandcloud/welcome.html` as `index.html`
+alongside the repository favicon and `fonts/` assets. The staging signup
+Worker returns `source=lefthandcloud` to the personal-drive route when
+`SIGNUP_LOOPBACK=1`.
+
+NAS staging uses the same isolated Rauthy issuer as the staging signup Worker
+and OfficeCraft. The OpenCloud OIDC client uses Authorization Code with S256,
+maps identities by the `sub` claim, and uses verified email for the initial
+display name. The issuer is reachable on the NAS through the reverse SSH
+forward to `https://localhost:18445`. The standard drive sign-in and welcome
+screen are separate routes so the welcome page can link into the normal OIDC
+flow. Migrating existing production OpenCloud users and shares requires a
+separate account-mapping test.

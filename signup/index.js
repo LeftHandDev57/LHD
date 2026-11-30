@@ -14,12 +14,25 @@ const leaseDuration = 90 * 1000;
 const generic = 'We couldn’t finish that request. Try again in a moment.';
 const signupPaused = (status = 200) => page('Public signup is paused',
   '<p>Already have a LeftHandDev account? You can still sign in.</p>', status, true);
+const inviteRequired = () => page('Invitation required',
+  '<p>Use the email address that received your LeftHandDev invitation.</p><p><a href="/signup">Back to signup</a></p>', 403, true);
+const inviteInbox = () => page('Check your inbox',
+  '<p>If this email address has an invitation, you’ll receive a verification email.</p>');
+
+function signupMode(env) {
+  const mode = env.LHD_PUBLIC_SIGNUP;
+  return mode === '1' || mode === 'invite' ? mode : '0';
+}
+
+function invited(env, email) {
+  return (env.LHD_SIGNUP_INVITED_EMAILS ?? '').split(',').some(address => address.trim().toLowerCase() === email);
+}
 const unavailable = () => page('Address unavailable', '<p>Choose another LeftHandDev address or sign in to an existing account.</p><p><a href="/signup">Back to signup</a></p>', 409);
 
 function signupOptions(env, fields) {
   if (env.FIRST_PARTY_SIGNUP !== '1' ||
       (env.FIRST_PARTY_CANARY_EMAIL && fields.get('pilot') !== '1')) return null;
-  return { ...destination(fields.get('source'), fields.get('return')), pilot: Boolean(env.FIRST_PARTY_CANARY_EMAIL), kind: fields.get('kind') === 'branded' ? 'branded' : 'personal' };
+  return { ...destination(fields.get('source'), fields.get('return')), pilot: Boolean(env.FIRST_PARTY_CANARY_EMAIL), inviteOnly: signupMode(env) === 'invite', kind: fields.get('kind') === 'branded' ? 'branded' : 'personal' };
 }
 
 const addressOf = signup => signup.kind === 'personal' ? signup.recovery_email : signup.name + '@lefthanddev.com';
@@ -40,6 +53,9 @@ async function sendVerification(env, request, fields) {
   if (email.length > 254 || email.split('@')[0].length > 64 || !emailPattern.test(email) ||
       email.endsWith('@lefthanddev.com')) {
     return signupPage('Enter an email address you already own outside lefthanddev.com.', options);
+  }
+  if (signupMode(env) === 'invite' && !invited(env, email)) {
+    return inviteInbox();
   }
   const ip = request.headers.get('CF-Connecting-IP') ?? 'unknown';
   const emailDigest = await sha256(email);
@@ -65,6 +81,7 @@ async function sendVerification(env, request, fields) {
       WHERE recovery_email = ? AND verified_at IS NULL) < 3`)
     .bind(id, await sha256(code), signupName, email, now + lifetime, ...details, email).run();
   if (!inserted.meta.changes) {
+    if (signupMode(env) === 'invite') return inviteInbox();
     return page('Check your inbox', '<p>Use the verification email already sent to this address.</p>');
   }
 
@@ -79,7 +96,8 @@ async function sendVerification(env, request, fields) {
     await env.SIGNUPS.prepare('DELETE FROM signups WHERE id = ? AND verified_at IS NULL').bind(id).run();
     return page('Email delivery failed', '<p>We couldn’t send the verification email. <a href="/signup">Try again</a>.</p>', 502);
   }
-  return page('Check your inbox', '<p>Open the verification email to continue creating your account.</p>');
+  return signupMode(env) === 'invite' ? inviteInbox()
+    : page('Check your inbox', '<p>Open the verification email to continue creating your account.</p>');
 }
 
 function finish(env, signup, code) {
@@ -114,7 +132,9 @@ async function confirm(env, fields) {
   const now = Date.now();
   const lookup = env.SIGNUPS.prepare('SELECT * FROM signups WHERE token_hash = ? AND expires_at >= ?').bind(hash, now);
   const existing = await lookup.first();
-  if (env.LHD_PUBLIC_SIGNUP === '0' && !existing?.rauthy_id) return signupPaused(403);
+  if (signupMode(env) === '0' && !existing?.rauthy_id) return signupPaused(403);
+  const inviteOnly = signupMode(env) === 'invite';
+  if (inviteOnly && !existing?.rauthy_id && (!existing || !invited(env, existing.recovery_email))) return inviteRequired();
   if (!existing) {
     return page('Verification link expired', '<p><a href="/signup">Start signup again</a> to get a new link.</p>', 410);
   }
@@ -123,8 +143,13 @@ async function confirm(env, fields) {
   const lease = crypto.randomUUID();
   const result = await env.SIGNUPS.prepare(`UPDATE OR IGNORE signups SET
     verified_at = coalesce(verified_at, ?), expires_at = max(expires_at, ?), lease = ?, lease_until = ?
-    WHERE id = ? AND rauthy_id IS NULL AND (lease_until IS NULL OR lease_until < ?)`)
-    .bind(now, now + 24 * 60 * 60 * 1000, lease, now + leaseDuration, existing.id, now).run();
+    WHERE id = ? AND rauthy_id IS NULL AND (lease_until IS NULL OR lease_until < ?)
+    AND (? = 0 OR NOT EXISTS (SELECT 1 FROM signups AS previous
+      WHERE previous.recovery_email = ? AND previous.id <> ? AND previous.rauthy_id IS NOT NULL)
+      AND NOT EXISTS (SELECT 1 FROM signups AS pending
+        WHERE pending.recovery_email = ? AND pending.id <> ? AND pending.lease_until >= ?))`)
+    .bind(now, now + 24 * 60 * 60 * 1000, lease, now + leaseDuration, existing.id, now,
+      Number(inviteOnly), existing.recovery_email, existing.id, existing.recovery_email, existing.id, now).run();
   if (!result.meta.changes) {
     const current = await lookup.first();
     if (current?.rauthy_id) return finish(env, current, code);
@@ -208,7 +233,7 @@ export default {
         return accountRedirect(env, accountPaths[pathname]);
       }
       if (pathname === '/signup/' || pathname === '/signup') {
-        return env.LHD_PUBLIC_SIGNUP === '0' ? signupPaused() : signupPage('', signupOptions(env, searchParams));
+        return signupMode(env) === '0' ? signupPaused() : signupPage('', signupOptions(env, searchParams));
       }
       if (pathname === '/signup/style.css') return style();
       if (pathname === '/signup/verify.js') return verifyScript();
@@ -218,7 +243,7 @@ export default {
       if (origin !== env.SITE_ORIGIN || request.headers.get('Origin') !== origin) {
         return new Response('This form must be submitted from LeftHandDev.', { status: 403 });
       }
-      if (pathname === '/signup' && env.LHD_PUBLIC_SIGNUP === '0') return signupPaused(403);
+      if (pathname === '/signup' && signupMode(env) === '0') return signupPaused(403);
       try {
         const fields = await readForm(request);
         if (!fields) return new Response('Invalid form submission.', { status: 400 });
