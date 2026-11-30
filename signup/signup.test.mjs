@@ -10,6 +10,7 @@ const schema = readFileSync(new URL('./migrations/0001_signup.sql', import.meta.
 function environment(t, overrides = {}) {
   const db = new DatabaseSync(':memory:');
   db.exec(schema);
+  db.exec(readFileSync(new URL('./migrations/0004_invites.sql', import.meta.url), 'utf8'));
   if (overrides.FIRST_PARTY_SIGNUP) {
     db.exec(readFileSync(new URL('./migrations/0002_first_party_signup.sql', import.meta.url), 'utf8'));
   }
@@ -27,6 +28,15 @@ function environment(t, overrides = {}) {
   const issuer = 'https://login.example';
   const pow = '1:19:1600000000:proof:0';
   t.mock.method(globalThis, 'fetch', async (url, request) => {
+    if (url === issuer + '/auth/v1/oidc/token') {
+      assert.equal(request.redirect, 'error');
+      assert.match(request.body.get('code_verifier'), /^[a-f0-9]{64}$/);
+      return Response.json({ access_token: request.body.get('code') });
+    }
+    if (url === issuer + '/auth/v1/oidc/userinfo') {
+      assert.equal(request.redirect, 'error');
+      return Response.json({ sub: request.headers.Authorization === 'Bearer owner' ? 'owner-sub' : 'other-sub' });
+    }
     assert.equal(request.redirect, 'manual');
     if (url.startsWith('https://relay.example/activation/')) {
       assert.equal(request.headers.Authorization, 'Bearer test-relay');
@@ -371,4 +381,43 @@ test('a recovery email opens a first-party form and preserves Rauthy passkey pro
   assert.equal(done.headers.get('Location'), null);
   assert.match(done.headers.getSetCookie()[0], /Max-Age=0/);
   assert.equal(app.state.credentialWrites, 1);
+});
+
+test('only the authorized LeftHandDev subject can email an invitation', async t => {
+  const app = environment(t, {
+    FIRST_PARTY_SIGNUP: '1', LHD_PUBLIC_SIGNUP: 'invite',
+    LHD_INVITE_ADMIN_SUB: 'owner-sub', LHD_INVITE_OIDC_CLIENT: 'invite-admin',
+    LHD_INVITE_SESSION_KEY: 'test-key-longer-than-thirty-two-bytes',
+  });
+  const path = '/signup/admin';
+  const email = 'invitee@example.com';
+  const post = (cookie, from = origin) => worker.fetch(new Request(origin + path, {
+    method: 'POST', headers: { Origin: from, Cookie: cookie },
+    body: new URLSearchParams({ email }),
+  }), app.env);
+
+  assert.equal((await post('')).status, 403);
+  const start = await app.get(path + '/login');
+  const url = new URL(start.headers.get('Location'));
+  assert.equal(url.searchParams.get('code_challenge_method'), 'S256');
+  const state = url.searchParams.get('state');
+  const pendingCookie = start.headers.get('Set-Cookie').split(';', 1)[0];
+  const callback = (code, value) => worker.fetch(new Request(origin + path + '/callback?' +
+    new URLSearchParams({ code, state: value }), { headers: { Cookie: pendingCookie } }), app.env);
+  assert.equal((await callback('owner', 'incorrect-state')).status, 403);
+  assert.equal((await callback('someone-else', state)).status, 403);
+
+  const result = await callback('owner', state);
+  assert.equal(result.status, 303);
+  const ownerCookie = result.headers.get('Set-Cookie').split(';', 1)[0];
+  assert.equal((await post(ownerCookie, 'https://elsewhere.example')).status, 403);
+  assert.equal((await post(ownerCookie)).status, 200);
+  assert.equal((await post(ownerCookie)).status, 429);
+  assert.equal(app.email[0].to, email);
+  assert.equal(app.email[0].subject, 'Your LeftHandDev invitation');
+
+  await app.post('/signup', { kind: 'personal', email });
+  assert.equal(app.email.length, 2);
+  assert.equal((await app.post('/signup/verify', { code: app.code() })).status, 200);
+  assert.equal(app.accounts.size, 1);
 });

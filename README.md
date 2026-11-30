@@ -73,6 +73,15 @@ unused invitation. People with an existing identity can finish account setup,
 sign in, and reset their passwords. Rauthy's native self-registration is off.
 Use `LHD_PUBLIC_SIGNUP=0` to pause all new signup or `1` for open signup.
 
+The invitation administrator signs in at `/signup/admin` and can email a
+seven-day invitation. The Worker checks the immutable Rauthy subject in
+`LHD_INVITE_ADMIN_SUB` and signs its short-lived session cookie with
+`LHD_INVITE_SESSION_KEY`. Configure these as Worker secrets. The public
+Rauthy client `lhd-invite-admin` uses Authorization Code with S256 PKCE and
+the sole callback `https://lefthanddev.com/signup/admin/callback`. Apply
+`0004_invites.sql` before deploying. Email invitations are stored in D1,
+and the signup code rechecks the invitation before creating an identity.
+
 The `signup/` Worker verifies the recovery inbox, provisions a Stalwart forwarding address,
 and creates a standard Rauthy user. Rauthy emails the password/passkey setup link through
 that address. Existing mail addresses and Rauthy accounts stay under their original owners.

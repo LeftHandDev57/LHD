@@ -1,3 +1,4 @@
+import { handleInviteAdmin, validSignupEmail } from './invite-admin.js';
 import { handleRecovery } from './recovery.js';
 import { reserveActivation } from './activation-relay.js';
 import { destination } from './destination.js';
@@ -8,7 +9,6 @@ import { escapeHtml, page, signupPage, style, verificationPage, verifyScript } f
 
 const reserved = new Set('abuse account accounts admin administrator auth billing contact help hostmaster info lefthanddev lhd-signup-service login mail no-reply noreply postmaster root security signup support webmaster www'.split(' '));
 const namePattern = /^[a-z0-9]+(?:[.-][a-z0-9]+)*$/;
-const emailPattern = /^[a-z0-9_!#$%&'*+/=?^`{|}~-]+(?:\.[a-z0-9_!#$%&'*+/=?^`{|}~-]+)*@(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i;
 const lifetime = 30 * 60 * 1000;
 const leaseDuration = 90 * 1000;
 const generic = 'We couldn’t finish that request. Try again in a moment.';
@@ -24,8 +24,10 @@ function signupMode(env) {
   return mode === '1' || mode === 'invite' ? mode : '0';
 }
 
-function invited(env, email) {
-  return (env.LHD_SIGNUP_INVITED_EMAILS ?? '').split(',').some(address => address.trim().toLowerCase() === email);
+async function invited(env, email) {
+  if ((env.LHD_SIGNUP_INVITED_EMAILS ?? '').split(',').some(address => address.trim().toLowerCase() === email)) return true;
+  return Boolean(await env.SIGNUPS.prepare('SELECT 1 FROM signup_invites WHERE email = ? AND expires_at > ?')
+    .bind(email, Date.now()).first());
 }
 const unavailable = () => page('Address unavailable', '<p>Choose another LeftHandDev address or sign in to an existing account.</p><p><a href="/signup">Back to signup</a></p>', 409);
 
@@ -50,11 +52,10 @@ async function sendVerification(env, request, fields) {
   if (kind === 'branded' && (name.length < 3 || name.length > 30 || !namePattern.test(name) || reserved.has(name))) {
     return signupPage('Enter an available name with 3–30 letters, digits, periods or hyphens.', options);
   }
-  if (email.length > 254 || email.split('@')[0].length > 64 || !emailPattern.test(email) ||
-      email.endsWith('@lefthanddev.com')) {
+  if (!validSignupEmail(email)) {
     return signupPage('Enter an email address you already own outside lefthanddev.com.', options);
   }
-  if (signupMode(env) === 'invite' && !invited(env, email)) {
+  if (signupMode(env) === 'invite' && !(await invited(env, email))) {
     return inviteInbox();
   }
   const ip = request.headers.get('CF-Connecting-IP') ?? 'unknown';
@@ -134,7 +135,7 @@ async function confirm(env, fields) {
   const existing = await lookup.first();
   if (signupMode(env) === '0' && !existing?.rauthy_id) return signupPaused(403);
   const inviteOnly = signupMode(env) === 'invite';
-  if (inviteOnly && !existing?.rauthy_id && (!existing || !invited(env, existing.recovery_email))) return inviteRequired();
+  if (inviteOnly && !existing?.rauthy_id && (!existing || !(await invited(env, existing.recovery_email)))) return inviteRequired();
   if (!existing) {
     return page('Verification link expired', '<p><a href="/signup">Start signup again</a> to get a new link.</p>', 410);
   }
@@ -210,6 +211,8 @@ function accountRedirect(env, path) {
 export default {
   async fetch(request, env) {
     const { pathname, origin, searchParams } = new URL(request.url);
+    const admin = await handleInviteAdmin(request, env, new URL(request.url));
+    if (admin) return admin;
     const proxyPrefix = '/signup/_activation';
     const activationProxy = env.FIRST_PARTY_SIGNUP === '1' && origin === env.SITE_ORIGIN &&
       pathname.startsWith(proxyPrefix + '/');
