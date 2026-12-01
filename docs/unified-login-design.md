@@ -19,7 +19,7 @@ Goal: one branded LeftHandDev sign-in for every app. Users never see a Rauthy sc
 
 ## Deployment checklist (nothing here has been done)
 
-1. Rauthy: set `RP_ID=lefthanddev.com` and `RP_ORIGIN=https://login.lefthanddev.com` before anyone enrolls a passkey (verified locally with `lhd.test`; check the real values first).
+1. Rauthy: checked on the VPS (read-only): `rp_id = 'login.lefthanddev.com'`, `rp_origin = 'https://login.lefthanddev.com:443'`, `pub_url = 'login.lefthanddev.com'`. The branded pages are served from that same host, so passkeys work with no Rauthy change. Do not change `rp_id`: it would invalidate any passkey already enrolled. Moving it to `lefthanddev.com` (tested locally with `lhd.test`) only matters if passkeys must work on other `*.lefthanddev.com` hosts.
 2. Worker: route `login.lefthanddev.com/*` to it (`wrangler.toml` currently routes only `lefthanddev.com/signup*`).
 3. Worker vars: `LHD_BRANDED_LOGIN=1`, `LHD_RAUTHY_PASSTHROUGH=1`, and `RAUTHY_UPSTREAM` set to an origin that reaches Traefik/Rauthy without going back through the Worker (a separate hostname). Routes that Traefik serves other than Rauthy, such as `/lhd-activation`, must still resolve through that upstream.
 4. Roll out with the flag on a staging hostname first, then production. Turning the flag off restores Rauthy's own screens.
