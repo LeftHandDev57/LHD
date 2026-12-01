@@ -20,13 +20,21 @@ input{color:var(--ink);background:var(--paper);border:1px solid var(--soft);bord
 small{display:block;margin-top:.35rem}
 button{margin-top:1.25rem;background:var(--ink);color:var(--paper);border:0;border-radius:3px;padding:.65rem 1rem;font:inherit;font-weight:700;box-shadow:3px 3px 0 var(--accent);cursor:pointer}
 :focus-visible{outline:3px solid var(--accent);outline-offset:3px}
+h2{font-size:1.35rem;line-height:1.15;margin:2.25rem 0 .75rem;padding-top:1.25rem;border-top:1px solid var(--grid)}
+ul{margin:0 0 1rem;padding:0;list-style:none}
+li{display:flex;align-items:center;justify-content:space-between;gap:1rem;padding-block:.5rem;border-bottom:1px solid var(--grid)}
+button.quiet{margin:0;background:none;color:var(--accent);box-shadow:none;padding:.35rem .5rem;text-decoration:underline;text-underline-offset:4px}
+[data-state=error]{color:#a4262c}
+@media(prefers-color-scheme:dark){[data-state=error]{color:#ff8a80}}
 `;
 
 export function page(title, body, status = 200, accountLinks = false) {
   return new Response(`<!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${title} | Left Hand Dev</title><link rel="icon" href="/favicon.svg"><link rel="stylesheet" href="/signup/style.css">
-<header><a href="/">Left Hand Dev</a>${accountLinks
+<header><a href="/">Left Hand Dev</a>${typeof accountLinks === 'string'
+  ? accountLinks
+  : accountLinks
   ? '<nav aria-label="Account"><a href="/signup/sign-in">Sign in</a><a href="/signup/forgot">Forgot password?</a></nav>'
   : '<a href="https://login.lefthanddev.com/auth/v1/account">Sign in</a>'}</header>
 <main><section><h1>${title}</h1>${body}</section></main></html>`, {

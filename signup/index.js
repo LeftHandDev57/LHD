@@ -1,5 +1,6 @@
 import { handleInviteAdmin, validSignupEmail } from './invite-admin.js';
 import { handleRecovery } from './recovery.js';
+import { brandedAccountUrl, brandedLoginEnabled, handleSignin } from './signin.js';
 import { reserveActivation } from './activation-relay.js';
 import { destination } from './destination.js';
 import { hex, readForm, sha256 } from './request.js';
@@ -213,6 +214,8 @@ export default {
     const { pathname, origin, searchParams } = new URL(request.url);
     const admin = await handleInviteAdmin(request, env, new URL(request.url));
     if (admin) return admin;
+    const signin = await handleSignin(request, env, new URL(request.url));
+    if (signin) return signin;
     const proxyPrefix = '/signup/_activation';
     const activationProxy = env.FIRST_PARTY_SIGNUP === '1' && origin === env.SITE_ORIGIN &&
       pathname.startsWith(proxyPrefix + '/');
@@ -233,6 +236,7 @@ export default {
     if (recovery) return recovery;
     if (request.method === 'GET') {
       if (Object.hasOwn(accountPaths, pathname) && (origin === env.SITE_ORIGIN || origin === env.SETUP_ORIGIN)) {
+        if (brandedLoginEnabled(env)) return new Response(null, { status: 302, headers: { Location: brandedAccountUrl(env), 'Cache-Control': 'no-store' } });
         return accountRedirect(env, accountPaths[pathname]);
       }
       if (pathname === '/signup/' || pathname === '/signup') {
