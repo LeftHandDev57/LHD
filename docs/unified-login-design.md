@@ -25,6 +25,23 @@ Goal: one branded LeftHandDev sign-in for every app. Users never see a Rauthy sc
 4. Roll out with the flag on a staging hostname first, then production. Turning the flag off restores Rauthy's own screens.
 5. Then migrate apps one at a time, rāSHio first. They keep their OIDC client; only the user-visible screens change.
 
+## Cutover runbook (checked read-only on 2026-12-02, nothing changed)
+
+What production looks like today:
+- `login.lefthanddev.com` has a DNS-only A record straight to the VPS (`15.204.118.73`), not proxied by Cloudflare. A Worker route only runs on proxied records, so the record must be switched to proxied (orange cloud) first.
+- On the VPS, Rauthy (`hosted-rauthy-rauthy-1`, network alias `rauthy-login`) is reached through Pangolin and its Traefik, not a standalone Traefik. Routes live in Pangolin, not in a file under `/opt`.
+- The Wrangler login can write Workers and routes, but has only read access to zones, so it cannot edit DNS. DNS changes need the dashboard or a DNS-scoped token.
+
+Steps, in order, each reversible:
+1. Pangolin: add a hidden resource for a new upstream host (e.g. `origin.lefthanddev.com`) that points at the same Rauthy target as `login.lefthanddev.com`. Do not change the existing one.
+2. Cloudflare DNS: add `origin.lefthanddev.com` A to `15.204.118.73`, DNS-only.
+3. Check `https://origin.lefthanddev.com/auth/v1/.well-known/openid-configuration` returns Rauthy's discovery document.
+4. Deploy the Worker with `RAUTHY_UPSTREAM=https://origin.lefthanddev.com`, `LHD_RAUTHY_PASSTHROUGH=1`, and `LHD_BRANDED_LOGIN=0`. Add the route `login.lefthanddev.com/*` to `wrangler.toml` but do not yet switch the DNS record.
+5. Switch the `login` DNS record to proxied. Sign in through Rauthy's own page and run an app login to confirm the pass-through changes nothing. Roll back by switching the record back to DNS-only.
+6. Set `LHD_BRANDED_LOGIN=1` and redeploy. Test with a throwaway account, then with an app. Roll back by setting it to `0`.
+
+Open risk: Cloudflare proxying changes the client IP and TLS path for Rauthy. Check that Rauthy's rate limiting still sees real client IPs (`CF-Connecting-IP`) before step 5.
+
 ## Evidence this rests on
 
 Captured against a throwaway Rauthy 0.37.2 (localhost only, torn down). Not tested against production.
