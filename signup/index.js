@@ -1,50 +1,41 @@
+import { handleInviteAdmin, validSignupEmail } from './invite-admin.js';
+import { handleRecovery } from './recovery.js';
+import { brandedAccountUrl, brandedLoginEnabled, handleSignin } from './signin.js';
+import { reserveActivation } from './activation-relay.js';
 import { destination } from './destination.js';
+import { hex, readForm, sha256 } from './request.js';
 import { handleSetup } from './setup.js';
 import { AddressUnavailable, assertRauthyAddressAvailable, createRauthyAccount, ensureAlias } from './provision.js';
 import { escapeHtml, page, signupPage, style, verificationPage, verifyScript } from './views.js';
 
-const reserved = new Set('abuse account accounts admin administrator billing contact help hostmaster info lefthanddev lhd-signup-service login mail no-reply noreply postmaster root security signup support webmaster www'.split(' '));
+const reserved = new Set('abuse account accounts admin administrator auth billing contact help hostmaster info lefthanddev lhd-signup-service login mail no-reply noreply postmaster root security signup support webmaster www'.split(' '));
 const namePattern = /^[a-z0-9]+(?:[.-][a-z0-9]+)*$/;
-const emailPattern = /^[a-z0-9_!#$%&'*+/=?^`{|}~-]+(?:\.[a-z0-9_!#$%&'*+/=?^`{|}~-]+)*@(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i;
 const lifetime = 30 * 60 * 1000;
 const leaseDuration = 90 * 1000;
 const generic = 'We couldn’t finish that request. Try again in a moment.';
+const signupPaused = (status = 200) => page('Public signup is paused',
+  '<p>Already have a LeftHandDev account? You can still sign in.</p>', status, true);
+const inviteRequired = () => page('Invitation required',
+  '<p>Use the email address that received your LeftHandDev invitation.</p><p><a href="/signup">Back to signup</a></p>', 403, true);
+const inviteInbox = () => page('Check your inbox',
+  '<p>If this email address has an invitation, you’ll receive a verification email.</p>');
+
+function signupMode(env) {
+  const mode = env.LHD_PUBLIC_SIGNUP;
+  return mode === '1' || mode === 'invite' ? mode : '0';
+}
+
+async function invited(env, email) {
+  if ((env.LHD_SIGNUP_INVITED_EMAILS ?? '').split(',').some(address => address.trim().toLowerCase() === email)) return true;
+  return Boolean(await env.SIGNUPS.prepare('SELECT 1 FROM signup_invites WHERE email = ? AND expires_at > ?')
+    .bind(email, Date.now()).first());
+}
 const unavailable = () => page('Address unavailable', '<p>Choose another LeftHandDev address or sign in to an existing account.</p><p><a href="/signup">Back to signup</a></p>', 409);
-
-function hex(bytes) {
-  return Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
-}
-
-async function sha256(value) {
-  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(value));
-  return hex(new Uint8Array(digest));
-}
-
-async function form(request) {
-  if (!request.headers.get('Content-Type')?.startsWith('application/x-www-form-urlencoded')) {
-    return null;
-  }
-  const reader = request.body?.getReader();
-  if (!reader) return null;
-  const decoder = new TextDecoder();
-  let body = '';
-  let length = 0;
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (done) return new URLSearchParams(body + decoder.decode());
-    length += value.length;
-    if (length > 2048) {
-      await reader.cancel();
-      return null;
-    }
-    body += decoder.decode(value, { stream: true });
-  }
-}
 
 function signupOptions(env, fields) {
   if (env.FIRST_PARTY_SIGNUP !== '1' ||
       (env.FIRST_PARTY_CANARY_EMAIL && fields.get('pilot') !== '1')) return null;
-  return { ...destination(fields.get('source'), fields.get('return')), pilot: Boolean(env.FIRST_PARTY_CANARY_EMAIL), kind: fields.get('kind') === 'branded' ? 'branded' : 'personal' };
+  return { ...destination(fields.get('source'), fields.get('return')), pilot: Boolean(env.FIRST_PARTY_CANARY_EMAIL), inviteOnly: signupMode(env) === 'invite', kind: fields.get('kind') === 'branded' ? 'branded' : 'personal' };
 }
 
 const addressOf = signup => signup.kind === 'personal' ? signup.recovery_email : signup.name + '@lefthanddev.com';
@@ -54,15 +45,19 @@ async function sendVerification(env, request, fields) {
   const kind = options?.kind ?? 'branded';
   const name = (fields.get('name') ?? '').trim().toLowerCase();
   const email = (fields.get('email') ?? '').trim().toLowerCase();
+  const oneEmail = Boolean(options && env.LHD_ONE_EMAIL_SIGNUP === '1' &&
+    (!env.LHD_ONE_EMAIL_CANARY_EMAILS || env.LHD_ONE_EMAIL_CANARY_EMAILS.split(',').includes(email)));
   if (options?.pilot && email !== env.FIRST_PARTY_CANARY_EMAIL) {
     return signupPage('Use the email address reserved for this pilot.', options);
   }
   if (kind === 'branded' && (name.length < 3 || name.length > 30 || !namePattern.test(name) || reserved.has(name))) {
     return signupPage('Enter an available name with 3–30 letters, digits, periods or hyphens.', options);
   }
-  if (email.length > 254 || email.split('@')[0].length > 64 || !emailPattern.test(email) ||
-      email.endsWith('@lefthanddev.com')) {
+  if (!validSignupEmail(email)) {
     return signupPage('Enter an email address you already own outside lefthanddev.com.', options);
+  }
+  if (signupMode(env) === 'invite' && !(await invited(env, email))) {
+    return inviteInbox();
   }
   const ip = request.headers.get('CF-Connecting-IP') ?? 'unknown';
   const emailDigest = await sha256(email);
@@ -78,8 +73,8 @@ async function sendVerification(env, request, fields) {
   const id = crypto.randomUUID();
   const now = Date.now();
   await env.SIGNUPS.prepare('DELETE FROM signups WHERE verified_at IS NULL AND expires_at < ?').bind(now).run();
-  const extraColumns = options ? ', kind, source, return_path' : '';
-  const extraParams = options ? ', ?, ?, ?' : '';
+  const extraColumns = (options ? ', kind, source, return_path' : '') + (oneEmail ? ', one_email' : '');
+  const extraParams = (options ? ', ?, ?, ?' : '') + (oneEmail ? ', 1' : '');
   const details = options ? [kind, options.source, options.path] : [];
   const signupName = kind === 'personal' ? email : name;
   const inserted = await env.SIGNUPS.prepare(`INSERT INTO signups
@@ -88,12 +83,13 @@ async function sendVerification(env, request, fields) {
       WHERE recovery_email = ? AND verified_at IS NULL) < 3`)
     .bind(id, await sha256(code), signupName, email, now + lifetime, ...details, email).run();
   if (!inserted.meta.changes) {
+    if (signupMode(env) === 'invite') return inviteInbox();
     return page('Check your inbox', '<p>Use the verification email already sent to this address.</p>');
   }
 
   try {
     await env.EMAIL.send({
-      from: { email: 'contact@lefthanddev.com', name: 'Left Hand Dev Accounts' },
+      from: { email: oneEmail ? 'auth@lefthanddev.com' : 'contact@lefthanddev.com', name: 'LeftHandDev' },
       to: email,
       subject: 'Verify your LeftHandDev account',
       text: `Confirm your request for ${kind === 'personal' ? email : name + '@lefthanddev.com'}:\n\n${env.SITE_ORIGIN}/signup/verify#${code}\n\nThis link expires in 30 minutes. Verification code: ${code}\n\nIf you didn’t request an account, you can ignore this email.`,
@@ -102,35 +98,64 @@ async function sendVerification(env, request, fields) {
     await env.SIGNUPS.prepare('DELETE FROM signups WHERE id = ? AND verified_at IS NULL').bind(id).run();
     return page('Email delivery failed', '<p>We couldn’t send the verification email. <a href="/signup">Try again</a>.</p>', 502);
   }
-  return page('Check your inbox', '<p>Open the verification email to continue creating your account.</p>');
+  return signupMode(env) === 'invite' ? inviteInbox()
+    : page('Check your inbox', '<p>Open the verification email to continue creating your account.</p>');
 }
 
-function finish(signup) {
+function finish(env, signup, code) {
+  if (signup.one_email === 1) {
+    if (signup.completed_at) return page('Account setup complete', '<p>Sign in to your LeftHandDev account.</p>');
+    return new Response(null, {
+      status: 303,
+      headers: { Location: env.SETUP_ORIGIN + '/signup/setup#verified.' + code, 'Cache-Control': 'no-store' },
+    });
+  }
   return page('Set up your new login', `<p>Your account address is <strong>${escapeHtml(addressOf(signup))}</strong>.</p>
 <p>Check your recovery inbox for the LeftHandDev setup email. Open it and choose a password or passkey for your account.</p>`);
 }
 
+function verificationView(env, error = '', status = 200) {
+  const response = verificationPage(error, status);
+  if (env.SETUP_ORIGIN) {
+    const setup = new URL(env.SETUP_ORIGIN);
+    if (setup.protocol === 'https:' && setup.origin === env.SETUP_ORIGIN) {
+      const csp = response.headers.get('Content-Security-Policy');
+      response.headers.set('Content-Security-Policy',
+        csp.replace("form-action 'self'", "form-action 'self' " + setup.origin));
+    }
+  }
+  return response;
+}
+
 async function confirm(env, fields) {
   const code = (fields.get('code') ?? '').trim();
-  if (!/^[a-f0-9]{64}$/.test(code)) return verificationPage('Enter the code from your email.', 400);
+  if (!/^[a-f0-9]{64}$/.test(code)) return verificationView(env, 'Enter the code from your email.', 400);
   const hash = await sha256(code);
   const now = Date.now();
   const lookup = env.SIGNUPS.prepare('SELECT * FROM signups WHERE token_hash = ? AND expires_at >= ?').bind(hash, now);
   const existing = await lookup.first();
+  if (signupMode(env) === '0' && !existing?.rauthy_id) return signupPaused(403);
+  const inviteOnly = signupMode(env) === 'invite';
+  if (inviteOnly && !existing?.rauthy_id && (!existing || !(await invited(env, existing.recovery_email)))) return inviteRequired();
   if (!existing) {
     return page('Verification link expired', '<p><a href="/signup">Start signup again</a> to get a new link.</p>', 410);
   }
-  if (existing.rauthy_id) return finish(existing);
+  if (existing.rauthy_id) return finish(env, existing, code);
 
   const lease = crypto.randomUUID();
   const result = await env.SIGNUPS.prepare(`UPDATE OR IGNORE signups SET
     verified_at = coalesce(verified_at, ?), expires_at = max(expires_at, ?), lease = ?, lease_until = ?
-    WHERE id = ? AND rauthy_id IS NULL AND (lease_until IS NULL OR lease_until < ?)`)
-    .bind(now, now + 24 * 60 * 60 * 1000, lease, now + leaseDuration, existing.id, now).run();
+    WHERE id = ? AND rauthy_id IS NULL AND (lease_until IS NULL OR lease_until < ?)
+    AND (? = 0 OR NOT EXISTS (SELECT 1 FROM signups AS previous
+      WHERE previous.recovery_email = ? AND previous.id <> ? AND previous.rauthy_id IS NOT NULL)
+      AND NOT EXISTS (SELECT 1 FROM signups AS pending
+        WHERE pending.recovery_email = ? AND pending.id <> ? AND pending.lease_until >= ?))`)
+    .bind(now, now + 24 * 60 * 60 * 1000, lease, now + leaseDuration, existing.id, now,
+      Number(inviteOnly), existing.recovery_email, existing.id, existing.recovery_email, existing.id, now).run();
   if (!result.meta.changes) {
     const current = await lookup.first();
-    if (current?.rauthy_id) return finish(current);
-    if (current?.lease_until >= now) return verificationPage('Account setup is in progress. Try again in a moment.', 409);
+    if (current?.rauthy_id) return finish(env, current, code);
+    if (current?.lease_until >= now) return verificationView(env, 'Account setup is in progress. Try again in a moment.', 409);
     return unavailable();
   }
 
@@ -144,11 +169,15 @@ async function confirm(env, fields) {
       await env.SIGNUPS.prepare('UPDATE signups SET alias_id = ? WHERE id = ? AND lease = ?')
         .bind(aliasId, existing.id, lease).run();
     }
+    if (existing.one_email === 1) {
+      stage = 'activation reservation';
+      await reserveActivation(env, existing, address);
+    }
     stage = 'Rauthy account creation';
     const accountId = await createRauthyAccount(env, address);
     await env.SIGNUPS.prepare('UPDATE signups SET rauthy_id = ? WHERE id = ? AND lease = ?')
       .bind(accountId, existing.id, lease).run();
-    return finish(existing);
+    return finish(env, existing, code);
   } catch (error) {
     if (error instanceof AddressUnavailable && !existing.alias_id) {
       await env.SIGNUPS.prepare('DELETE FROM signups WHERE id = ? AND lease = ? AND alias_id IS NULL')
@@ -159,16 +188,34 @@ async function confirm(env, fields) {
       /^(Rauthy ((lookup|account creation) failed: \d+|service key missing)|Stalwart (request failed: \d+|rejected x:\w+\/\w+|did not create the forwarding address)|LeftHandDev mail domain is missing)$/.test(error.message)
       ? error.message : error?.name;
     console.error('Signup provisioning needs attention', existing.id, stage, reason);
-    return verificationPage(generic, 503);
+    return verificationView(env, generic, 503);
   } finally {
     await env.SIGNUPS.prepare('UPDATE signups SET lease = NULL, lease_until = NULL WHERE id = ? AND lease = ?')
       .bind(existing.id, lease).run();
   }
 }
 
+const accountPaths = {
+  '/signup/sign-in': '/auth/v1/account',
+};
+
+function accountRedirect(env, path) {
+  const url = env.SETUP_ORIGIN || env.RAUTHY_URL;
+  const authOrigin = URL.canParse(url) ? new URL(url) : null;
+  if (authOrigin?.protocol !== 'https:') return page('Account service unavailable', '<p>Try again in a moment.</p>', 503);
+  return new Response(null, {
+    status: 302,
+    headers: { Location: authOrigin.origin + path, 'Cache-Control': 'no-store' },
+  });
+}
+
 export default {
   async fetch(request, env) {
     const { pathname, origin, searchParams } = new URL(request.url);
+    const admin = await handleInviteAdmin(request, env, new URL(request.url));
+    if (admin) return admin;
+    const signin = await handleSignin(request, env, new URL(request.url));
+    if (signin) return signin;
     const proxyPrefix = '/signup/_activation';
     const activationProxy = env.FIRST_PARTY_SIGNUP === '1' && origin === env.SITE_ORIGIN &&
       pathname.startsWith(proxyPrefix + '/');
@@ -180,19 +227,32 @@ export default {
         : request;
       const setup = await handleSetup(setupRequest, env);
       if (setup) return setup;
+      if (activationProxy) {
+        const recovery = await handleRecovery(setupRequest, env, new URL(setupRequest.url));
+        if (recovery) return recovery;
+      }
     }
+    const recovery = await handleRecovery(request, env, new URL(request.url));
+    if (recovery) return recovery;
     if (request.method === 'GET') {
-      if (pathname === '/signup/' || pathname === '/signup') return signupPage('', signupOptions(env, searchParams));
+      if (Object.hasOwn(accountPaths, pathname) && (origin === env.SITE_ORIGIN || origin === env.SETUP_ORIGIN)) {
+        if (brandedLoginEnabled(env)) return new Response(null, { status: 302, headers: { Location: brandedAccountUrl(env), 'Cache-Control': 'no-store' } });
+        return accountRedirect(env, accountPaths[pathname]);
+      }
+      if (pathname === '/signup/' || pathname === '/signup') {
+        return signupMode(env) === '0' ? signupPaused() : signupPage('', signupOptions(env, searchParams));
+      }
       if (pathname === '/signup/style.css') return style();
       if (pathname === '/signup/verify.js') return verifyScript();
-      if (pathname === '/signup/verify') return verificationPage();
+      if (pathname === '/signup/verify') return verificationView(env);
     }
     if (request.method === 'POST' && ['/signup', '/signup/verify'].includes(pathname)) {
       if (origin !== env.SITE_ORIGIN || request.headers.get('Origin') !== origin) {
         return new Response('This form must be submitted from LeftHandDev.', { status: 403 });
       }
+      if (pathname === '/signup' && signupMode(env) === '0') return signupPaused(403);
       try {
-        const fields = await form(request);
+        const fields = await readForm(request);
         if (!fields) return new Response('Invalid form submission.', { status: 400 });
         if (pathname === '/signup') return await sendVerification(env, request, fields);
         return await confirm(env, fields);

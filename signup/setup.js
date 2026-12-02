@@ -1,4 +1,7 @@
+import { activationToken } from './activation-relay.js';
 import { continuation } from './destination.js';
+import { recoveryEnabled } from './recovery.js';
+import { sha256 } from './request.js';
 import { escapeHtml, page } from './views.js';
 
 const emailLink = /^\/auth\/v1\/users\/([A-Za-z0-9]{8,64})\/reset\/([A-Za-z0-9]{64})$/;
@@ -14,6 +17,15 @@ async function findSignup(env, user) {
     'SELECT id, source, return_path, completed_at, expires_at, recovery_email FROM signups WHERE rauthy_id = ?',
   ).bind(user).first();
   return !env.FIRST_PARTY_CANARY_EMAIL || signup?.recovery_email === env.FIRST_PARTY_CANARY_EMAIL ? signup : null;
+}
+
+async function verifiedSignup(env, code) {
+  if (typeof code !== 'string' || !/^[a-f0-9]{64}$/.test(code)) return null;
+  const hash = await sha256(code);
+  return env.SIGNUPS.prepare(
+    'SELECT id, source, return_path, completed_at, expires_at, rauthy_id FROM signups ' +
+    'WHERE token_hash = ? AND one_email = 1 AND verified_at IS NOT NULL AND rauthy_id IS NOT NULL',
+  ).bind(hash).first();
 }
 
 const isPending = signup => signup && !signup.completed_at && signup.expires_at >= Date.now();
@@ -46,24 +58,32 @@ const hidden = (name, value) => `<input type="hidden" name="${name}" value="${es
 const setupLanding = () => firstPartyPage('Verify your email', `
 <p>Continue to finish setting up your LeftHandDev account.</p>
 <form method="post" action="${setupPath}">
-${hidden('action', 'begin')}${hidden('user', '')}${hidden('token', '')}
+${hidden('action', 'begin')}${hidden('user', '')}${hidden('token', '')}${hidden('code', '')}
 <button id="continue" disabled>Continue</button>
 </form><script src="/signup/setup.js" defer></script>`);
+const recoveryLanding = () => firstPartyPage('Reset your password', `
+<form method="post" action="${setupPath}">
+${hidden('action', 'reset-begin')}${hidden('user', '')}${hidden('token', '')}
+<button id="continue" disabled>Continue to password reset</button>
+</form><script src="/signup/setup.js" defer></script>`);
+const expiredRecovery = () => firstPartyPage('Reset link unavailable',
+  '<p>Use the most recent password reset email or <a href="/signup/forgot">request a new link</a>.</p>', 410);
 
 function credentialsPage(data, returnOrigin, message = '') {
   const minimum = Number.isInteger(data.policy?.length_min) ? data.policy.length_min : null;
-  return firstPartyPage('Set up your LeftHandDev account', `
+  const reset = data.action === 'reset-password';
+  return firstPartyPage(reset ? 'Choose a new password' : 'Set up your LeftHandDev account', `
 ${message ? `<p role="alert">${escapeHtml(message)}</p>` : ''}
 <form method="post" action="${setupPath}" id="credentials">
-${hidden('action', 'password')}${hidden('user', data.user)}${hidden('token', data.token)}${hidden('csrf', data.csrf)}
+${hidden('action', reset ? 'reset-password' : 'password')}${hidden('user', data.user)}${hidden('token', data.token)}${hidden('csrf', data.csrf)}
 <label for="password">New password</label>
 ${minimum ? `<small>Use at least ${minimum} characters.</small>` : ''}
 <input id="password" name="password" type="password" autocomplete="new-password" maxlength="256" required>
 <label for="confirm">Confirm password</label>
 <input id="confirm" name="confirm" type="password" autocomplete="new-password" maxlength="256" required>
-<button>Set password</button>
+<button>${reset ? 'Save new password' : 'Set password'}</button>
 </form>
-<button id="passkey" type="button" hidden>Set up a passkey</button>
+${reset ? '' : '<button id="passkey" type="button" hidden>Set up a passkey</button>'}
 <p id="passkey-status" role="status"></p>
 <script src="/signup/setup.js" defer></script>`, message ? 400 : 200, returnOrigin);
 }
@@ -71,11 +91,73 @@ ${minimum ? `<small>Use at least ${minimum} characters.</small>` : ''}
 const script = `
 const parts = location.hash.slice(1).split('.');
 const next = document.getElementById('continue');
+if (next && parts.length === 2 && parts[0] === 'verified' && /^[a-f0-9]{64}$/.test(parts[1])) {
+  next.form.elements.namedItem('action').value = 'verified-begin';
+  next.form.elements.code.value = parts[1];
+  history.replaceState(null, '', location.pathname);
+  next.form.requestSubmit();
+}
 if (next && /^[A-Za-z0-9]{8,64}$/.test(parts[0]) && /^[A-Za-z0-9]{64}$/.test(parts[1]) && parts.length === 2) {
   next.form.elements.user.value = parts[0];
   next.form.elements.token.value = parts[1];
   history.replaceState(null, '', location.pathname);
   next.disabled = false;
+}
+if (next && parts.length === 3 && parts[0] === 'reset' && /^[A-Za-z0-9]{8,64}$/.test(parts[1]) && /^[A-Za-z0-9]{64}$/.test(parts[2])) {
+  next.form.elements.namedItem('action').value = 'reset-begin';
+  next.form.elements.user.value = parts[1];
+  next.form.elements.token.value = parts[2];
+  history.replaceState(null, '', location.pathname);
+  next.disabled = false;
+}
+const resetForm = document.getElementById('credentials');
+if (resetForm?.elements.namedItem('action').value === 'reset-password') {
+  resetForm.addEventListener('submit', async event => {
+    event.preventDefault();
+    const note = document.getElementById('passkey-status');
+    const button = resetForm.querySelector('button');
+    const proof = Object.fromEntries(['user','token','csrf'].map(key => [key,resetForm.elements[key].value]));
+    const send = (action, data) => fetch(location.pathname, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({...proof, action, ...data}),
+    });
+    const password = resetForm.elements.password.value;
+    const confirm = resetForm.elements.confirm.value;
+    if (!password || password !== confirm) {
+      note.textContent = 'Enter matching passwords to continue.';
+      return;
+    }
+    button.disabled = true;
+    try {
+      let result = await send('reset-password', {password, confirm});
+      if (result.status === 409) {
+        note.textContent = 'Confirm your identity with your existing passkey.';
+        const start = await send('reset-mfa-start');
+        if (!start.ok) throw new Error();
+        const {rcr, code} = await start.json();
+        const publicKey = PublicKeyCredential.parseRequestOptionsFromJSON(rcr.publicKey);
+        const credential = await navigator.credentials.get({publicKey});
+        const {id, rawId, type, response, clientExtensionResults} = credential.toJSON();
+        const data = {id, rawId, type, response, extensions: clientExtensionResults};
+        const finish = await send('reset-mfa-finish', {code, data});
+        if (!finish.ok) throw new Error();
+        const {code: mfa_code} = await finish.json();
+        if (!/^[A-Za-z0-9]{48}$/.test(mfa_code)) throw new Error();
+        result = await send('reset-password', {password, confirm, mfa_code});
+      }
+      if (result.status === 400) {
+        note.textContent = 'Choose a password that meets the requirements.';
+        return;
+      }
+      if (!result.ok) throw new Error();
+      location.assign('/signup/setup?reset=complete');
+    } catch {
+      note.textContent = 'Password reset did not finish. Try again or request a new reset link.';
+    } finally {
+      button.disabled = false;
+    }
+  });
 }
 const passkey = document.getElementById('passkey');
 if (passkey && typeof window.PublicKeyCredential?.parseCreationOptionsFromJSON === 'function') {
@@ -146,11 +228,68 @@ function authRequest(env, path, request, method = 'GET', body, csrf) {
   });
 }
 
+async function recoveryPost(request, env, data) {
+  if (!recoveryEnabled(env) ||
+      typeof data.user !== 'string' || !/^[A-Za-z0-9]{8,64}$/.test(data.user) ||
+      typeof data.token !== 'string' || !/^[A-Za-z0-9]{64}$/.test(data.token)) return expiredRecovery();
+  const path = '/users/' + data.user;
+  if (data.action === 'reset-begin') {
+    const res = await authRequest(env, path + '/reset/' + data.token, request);
+    if (!res.ok) return res.status >= 500 ? temporaryFailure() : expiredRecovery();
+    const context = await res.json();
+    const cookie = res.headers.getSetCookie().map(header => header.split(';', 1)[0]).find(pair => cookiePair.test(pair));
+    if (!cookie || !context.csrf_token) return temporaryFailure();
+    const result = credentialsPage({...data, action: 'reset-password', csrf: context.csrf_token, policy: context.password_policy});
+    result.headers.append('Set-Cookie', setCookie(cookie, 20 * 60));
+    return result;
+  }
+  const json = (body, status = 200) => Response.json(body, {status, headers: {'Cache-Control': 'no-store'}});
+  if (!upstreamCookie(request) || typeof data.csrf !== 'string' || !data.csrf || data.csrf.length > 128) {
+    return json({}, 403);
+  }
+  if (data.action === 'reset-mfa-start' || data.action === 'reset-mfa-finish') {
+    const starting = data.action === 'reset-mfa-start';
+    const result = await authRequest(env, starting ? path + '/webauthn/auth/start' : '/users/webauthn_finish',
+      request, 'POST', starting ? {purpose: 'PasswordReset'} : {code: data.code, data: data.data}, data.csrf);
+    return result.ok ? json(await result.json()) : json({}, 409);
+  }
+  if (data.action !== 'reset-password' || typeof data.password !== 'string' || !data.password ||
+      data.password.length > 256 || data.confirm !== data.password) return json({}, 400);
+  const body = {magic_link_id: data.token, password: data.password};
+  if (typeof data.mfa_code === 'string' && /^[A-Za-z0-9]{48}$/.test(data.mfa_code)) body.mfa_code = data.mfa_code;
+  const result = await authRequest(env, path + '/reset', request, 'PUT', body, data.csrf);
+  if (!result.ok) {
+    const error = await result.json().catch(() => ({}));
+    if (!body.mfa_code && result.status === 400 && error.message === 'MFA code is missing') return json({}, 409);
+    return json({}, result.status === 400 || result.status === 406 ? 400 : 403);
+  }
+  const completed = json({});
+  completed.headers.append('Set-Cookie', setCookie('', 0));
+  return completed;
+}
+
 async function setupPost(request, env) {
   if (request.headers.get('Origin') !== env.SETUP_ORIGIN) return new Response('Use the LeftHandDev setup page.', { status: 403 });
   const data = await fields(request);
-  if (!data || !/^[A-Za-z0-9]{64}$/.test(data.token)) return expired();
-  const signup = await findSignup(env, data.user);
+  if (!data) return expired();
+  if (typeof data.action === 'string' && data.action.startsWith('reset-')) return recoveryPost(request, env, data);
+  let signup;
+  if (data.action === 'verified-begin') {
+    signup = await verifiedSignup(env, data.code);
+    if (!isPending(signup)) return expired();
+    let token;
+    for (let attempt = 0; attempt < 4 && !token; attempt++) {
+      if (attempt) await new Promise(resolve => setTimeout(resolve, 450));
+      token = await activationToken(env, signup);
+    }
+    if (!token) return firstPartyPage('Your email is verified',       `<p>We’re preparing your account.</p><form method="post" action="${setupPath}">${hidden('action', 'verified-begin')}${hidden('code', data.code)}<button>Try again</button></form>`, 503);
+    data.user = signup.rauthy_id;
+    data.token = token;
+    data.action = 'begin';
+  } else {
+    if (typeof data.token !== 'string' || !/^[A-Za-z0-9]{64}$/.test(data.token)) return expired();
+    signup = await findSignup(env, data.user);
+  }
   if (!signup && data.action === 'begin' && env.SIGNUP_NATIVE_FALLBACK === '1' &&
       /^[A-Za-z0-9]{8,64}$/.test(data.user)) {
     const original = '/auth/v1/users/' + data.user + '/reset/' + data.token +
@@ -206,7 +345,7 @@ async function setupPost(request, env) {
 }
 
 function temporaryFailure() {
-  return firstPartyPage('Account setup is temporarily unavailable', '<p>Reopen your setup email to try again.</p>', 503);
+  return firstPartyPage('Account setup is temporarily unavailable', '<p>Reopen the latest email from LeftHandDev to try again.</p>', 503);
 }
 
 export async function handleSetup(request, env) {
@@ -216,8 +355,20 @@ export async function handleSetup(request, env) {
       if (url.pathname === '/signup/setup.js') return new Response(script, {
         headers: { 'Content-Type': 'text/javascript; charset=utf-8', 'X-Content-Type-Options': 'nosniff' },
       });
-      if (url.pathname === setupPath) return setupLanding();
+      if (url.pathname === setupPath) {
+        if (recoveryEnabled(env) && url.searchParams.get('reset') === 'complete') {
+          return firstPartyPage('Password updated', '<p>You can now sign in using your new password.</p><p><a href="/auth/v1/account">Sign in to LeftHandDev</a></p>');
+        }
+        if (recoveryEnabled(env) && url.searchParams.get('reset') === '1') return recoveryLanding();
+        return setupLanding();
+      }
       const link = emailLink.exec(url.pathname);
+      if (link && url.searchParams.get('type') === 'password_reset' && recoveryEnabled(env) &&
+          !request.headers.get('Accept')?.includes('application/json')) {
+        return new Response(null, {
+          status: 303, headers: { Location: setupPath + '?reset=1#reset.' + link[1] + '.' + link[2], 'Cache-Control': 'no-store' },
+        });
+      }
       if (link && url.searchParams.get('type') === 'new_user') {
         const signup = await findSignup(env, link[1]);
         if (!signup) return null;

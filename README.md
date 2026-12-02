@@ -63,6 +63,33 @@ scratch files such as `.wrangler/` or `.playwright-cli/`.
 
 ## Account signup
 
+Production uses invite-only signup with `LHD_PUBLIC_SIGNUP=invite`. Store the
+comma-separated addresses of intended invitees in the Worker secret
+`LHD_SIGNUP_INVITED_EMAILS`. An empty or missing list admits nobody. Share the
+normal `/signup` link with invitees. Each must verify the exact invited email
+address before creating either a personal or a branded account. The Worker
+checks the list again at verification, so removing an address revokes an
+unused invitation. People with an existing identity can finish account setup,
+sign in, and reset their passwords. Rauthy's native self-registration is off.
+Use `LHD_PUBLIC_SIGNUP=0` to pause all new signup or `1` for open signup.
+
+The invitation administrator signs in at `/signup/admin` and can email a
+seven-day invitation. The Worker checks the immutable Rauthy subject in
+`LHD_INVITE_ADMIN_SUB` and signs its short-lived session cookie with
+`LHD_INVITE_SESSION_KEY`. Configure these as Worker secrets. The public
+Rauthy client `lhd-invite-admin` uses Authorization Code with S256 PKCE and
+the sole callback `https://lefthanddev.com/signup/admin/callback`. Apply
+`0004_invites.sql` before deploying. Email invitations are stored in D1,
+and the signup code rechecks the invitation before creating an identity.
+
+The invitation sign-in theme is configured for `lhd-invite-admin` in
+production and `lhd-invite-admin-staging` in staging. Its client name is `LeftHandDev`, its home link returns to the
+invitation console, and it uses the LeftHandDev icon for its logo and favicon.
+Apply `ops/rauthy/invitation-sign-in-theme.json` with the target client ID and
+use `apple-touch-icon.png` for the two client images. This theme runs on the
+identity provider's existing origin and uses its normal WebAuthn and OIDC
+flow.
+
 The `signup/` Worker verifies the recovery inbox, provisions a Stalwart forwarding address,
 and creates a standard Rauthy user. Rauthy emails the password/passkey setup link through
 that address. Existing mail addresses and Rauthy accounts stay under their original owners.
@@ -94,11 +121,71 @@ for Rauthy WebAuthn. In production, Traefik sends new-user activation links to
 `/signup/setup` with the proof in the URL fragment, then proxies the setup page, script,
 stylesheet, and form submissions to the Worker. The Worker calls Rauthy's JSON activation
 API directly. `SIGNUP_NATIVE_FALLBACK=1` preserves Rauthy-managed invitations that did not
-originate in LHD signup. Ordinary password resets keep their existing route. Preserve the
-existing issuer and passkey RP ID. Integrated app entry points use
+originate in LHD signup. Preserve the existing issuer and passkey RP ID. Integrated app entry points use
 `LHD_FIRST_PARTY_SIGNUP=1`, and normal sign-in resumes after setup.
+
+### One-email signup
+
+With migration `0003_one_email_signup.sql` and `LHD_ONE_EMAIL_SIGNUP=1`, the
+Worker sends verification from `auth@lefthanddev.com` and records the chosen
+flow for the signup. After confirmation, it reserves a private activation
+receipt before creating the Rauthy account. The browser returns to the setup
+origin and uses the verified signup to start Rauthy's password or passkey API.
+
+The [activation relay](ops/activation-relay/) listens on the dedicated
+`lhd-activation-private` Docker network for Rauthy SMTP. It matches initial
+setup links against verified enrollment reservations and forwards other
+messages through Cloudflare SMTP over TLS. A private volume holds short-lived
+activation receipts. Use the configured Rauthy issuer and SMTP envelope sender.
+
+Production Traefik accepts GET and PUT receipt requests under
+`https://login.lefthanddev.com/lhd-activation/activation/`, strips
+`/lhd-activation`, and forwards the request to `lhd-activation-api:8080`.
+Set `ACTIVATION_RELAY_URL` to the HTTPS base URL and set the same
+`ACTIVATION_RELAY_KEY` as a Worker secret and in the relay's private environment.
+Keep `relay.env` outside version control.
+
+To pause new one-email enrollments, deploy the Worker with
+`LHD_ONE_EMAIL_SIGNUP=0`. Keep the relay and its key available to finish
+enrollments already marked for one-email setup. While validating a production
+pilot, `LHD_ONE_EMAIL_CANARY_EMAILS` accepts a comma-separated list of the
+controlled recovery addresses. Remove it to enable the flow for all addresses.
+
+### First-party password recovery
+
+With `LHD_PASSWORD_RECOVERY=1` and `FIRST_PARTY_SIGNUP=1`, `/signup/forgot`
+requests a reset through Rauthy's public API. The browser solves Rauthy's
+proof of work, and the page shows the same confirmation for all addresses.
+Rauthy issues the email, enforces the password policy and link expiry, and
+requires an existing passkey when the account has one.
+
+Production Traefik on the issuer redirects browser GET requests for
+`/auth/v1/users/<user>/reset/<token>?type=password_reset` to
+`/signup/setup?reset=1#reset.<user>.<token>`. Match the same user and token
+formats as the new-user activation router. JSON API requests and regular
+sign-in go to Rauthy. The issuer routes `/signup/forgot`, `/signup/forgot.js`, and
+`/signup/forgot/challenge` through the existing `/signup/_activation` Worker
+proxy on the issuer so an expired link can lead to a fresh request. Keep the
+reset page on the existing WebAuthn origin.
 
 ## LHD Mail pilot
 
 The [LHD Mail pilot runbook](ops/lhd-mail/README.md) covers invited mailbox
 activation, shared sign-in, and recovery forwarding.
+
+## LeftHandCloud staging
+
+The staging welcome page is served at `http://localhost:19200/welcome/` through
+the NAS SSH forward. Serve `ops/lefthandcloud/welcome.html` as `index.html`
+alongside the repository favicon and `fonts/` assets. The staging signup
+Worker returns `source=lefthandcloud` to the personal-drive route when
+`SIGNUP_LOOPBACK=1`.
+
+NAS staging uses the same isolated Rauthy issuer as the staging signup Worker
+and OfficeCraft. The OpenCloud OIDC client uses Authorization Code with S256,
+maps identities by the `sub` claim, and uses verified email for the initial
+display name. The issuer is reachable on the NAS through the reverse SSH
+forward to `https://localhost:18445`. The standard drive sign-in and welcome
+screen are separate routes so the welcome page can link into the normal OIDC
+flow. Migrating existing production OpenCloud users and shares requires a
+separate account-mapping test.

@@ -5,8 +5,7 @@ workers_dev = false
 preview_urls = false
 
 routes = [
-  { pattern = "lefthanddev.com/signup", zone_name = "lefthanddev.com" },
-  { pattern = "lefthanddev.com/signup/*", zone_name = "lefthanddev.com" }
+  { pattern = "lefthanddev.com/signup*", zone_name = "lefthanddev.com" }
 ]
 
 [vars]
@@ -14,6 +13,12 @@ SITE_ORIGIN = "https://lefthanddev.com"
 RAUTHY_URL = "https://login.lefthanddev.com/auth/v1"
 SETUP_ORIGIN = "https://login.lefthanddev.com"
 FIRST_PARTY_SIGNUP = "1"
+LHD_PUBLIC_SIGNUP = "invite"
+LHD_INVITE_OIDC_CLIENT = "lhd-invite-admin"
+LHD_PASSWORD_RECOVERY = "1"
+LHD_ONE_EMAIL_SIGNUP = "1"
+LHD_BRANDED_LOGIN = "1"
+ACTIVATION_RELAY_URL = "https://login.lefthanddev.com/lhd-activation"
 SIGNUP_NATIVE_FALLBACK = "1"
 STALWART_URL = "https://smtp.huffpalmer.fyi/jmap/"
 

@@ -1,0 +1,27 @@
+{
+  "light": {
+    "text": [218, 13, 13],
+    "text_high": [218, 13, 13],
+    "bg": [60, 12, 95],
+    "bg_high": [60, 20, 98],
+    "action": [264, 52, 34],
+    "accent": [264, 52, 34],
+    "error": [0, 61, 37],
+    "btn_text": "#fbfbf9",
+    "theme_sun": "#4e2a84",
+    "theme_moon": "#4e2a84"
+  },
+  "dark": {
+    "text": [220, 15, 92],
+    "text_high": [220, 15, 92],
+    "bg": [218, 13, 12],
+    "bg_high": [218, 12, 17],
+    "action": [263, 77, 75],
+    "accent": [263, 77, 75],
+    "error": [0, 80, 74],
+    "btn_text": "#1b1e23",
+    "theme_sun": "#b48ef0",
+    "theme_moon": "#b48ef0"
+  },
+  "border_radius": "3px"
+}

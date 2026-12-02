@@ -10,20 +10,44 @@ const schema = readFileSync(new URL('./migrations/0001_signup.sql', import.meta.
 function environment(t, overrides = {}) {
   const db = new DatabaseSync(':memory:');
   db.exec(schema);
+  db.exec(readFileSync(new URL('./migrations/0004_invites.sql', import.meta.url), 'utf8'));
   if (overrides.FIRST_PARTY_SIGNUP) {
     db.exec(readFileSync(new URL('./migrations/0002_first_party_signup.sql', import.meta.url), 'utf8'));
+  }
+  if (overrides.LHD_ONE_EMAIL_SIGNUP) {
+    db.exec(readFileSync(new URL('./migrations/0003_one_email_signup.sql', import.meta.url), 'utf8'));
   }
   t.after(() => db.close());
   const email = [];
   const routes = [];
   const accounts = new Set();
-  const state = { rauthyUnavailable: false, credentialWrites: 0 };
+  const state = { rauthyUnavailable: false, credentialWrites: 0, reservations: [], resetRequests: [] };
   const user = 'createdrauthyuser';
   const token = 'a'.repeat(64);
   const proof = '__Host-rauthy-pwd-reset=encoded%2Bvalue==';
   const issuer = 'https://login.example';
+  const pow = '1:19:1600000000:proof:0';
   t.mock.method(globalThis, 'fetch', async (url, request) => {
+    if (url === issuer + '/auth/v1/oidc/token') {
+      assert.equal(request.redirect, 'manual');
+      assert.match(request.body.get('code_verifier'), /^[a-f0-9]{64}$/);
+      return Response.json({ access_token: request.body.get('code') });
+    }
+    if (url === issuer + '/auth/v1/oidc/userinfo') {
+      assert.equal(request.redirect, 'manual');
+      return Response.json({ sub: request.headers.Authorization === 'Bearer owner' ? 'owner-sub' : 'other-sub' });
+    }
     assert.equal(request.redirect, 'manual');
+    if (url.startsWith('https://relay.example/activation/')) {
+      assert.equal(request.headers.Authorization, 'Bearer test-relay');
+      if (request.method === 'PUT') {
+        state.reservations.push(JSON.parse(request.body).address);
+        return new Response(null, { status: 204 });
+      }
+      assert.equal(request.method, 'GET');
+      assert.ok(url.endsWith('/' + user));
+      return Response.json({ token });
+    }
     if (url.endsWith('/jmap/')) {
       const [[method, args, id]] = JSON.parse(request.body).methodCalls;
       const result = method === 'x:Domain/get'
@@ -31,6 +55,17 @@ function environment(t, overrides = {}) {
         : { created: { signup: { id: 'route' } } };
       if (method === 'x:MailingList/set') routes.push(args.create.signup);
       return Response.json({ methodResponses: [[method, result, id]] });
+    }
+    if (url === issuer + '/auth/v1/pow') {
+      assert.equal(request.method, 'POST');
+      return new Response(pow.slice(0, -1));
+    }
+    if (url === issuer + '/auth/v1/users/request_reset') {
+      assert.equal(request.method, 'POST');
+      const input = JSON.parse(request.body);
+      assert.deepEqual(input, { email: input.email, pow });
+      state.resetRequests.push(input.email);
+      return new Response(null, { status: 200 });
     }
     if (url === issuer + '/auth/v1/users/' + user + '/reset/' + token) {
       assert.equal(request.headers.Accept, 'application/json');
@@ -42,7 +77,11 @@ function environment(t, overrides = {}) {
       assert.equal(request.method, 'PUT');
       assert.equal(request.headers.Cookie, proof);
       assert.equal(request.headers['x-pwd-csrf-token'], 'test-csrf');
-      assert.equal(JSON.parse(request.body).magic_link_id, token);
+      const input = JSON.parse(request.body);
+      assert.equal(input.magic_link_id, token);
+      if (state.passkeyRequired && input.mfa_code !== 'a'.repeat(48)) {
+        return Response.json({ message: 'MFA code is missing' }, { status: 400 });
+      }
       state.credentialWrites += 1;
       return new Response(null, { status: 202, headers: { Location: 'https://attacker.example/' } });
     }
@@ -65,6 +104,7 @@ function environment(t, overrides = {}) {
     SIGNUP_LIMIT: { limit: async () => ({ success: true }) },
     RECOVERY_LIMIT: { limit: async () => ({ success: true }) },
     SITE_ORIGIN: origin,
+    LHD_PUBLIC_SIGNUP: '1',
     STALWART_URL: 'https://mail.example/jmap/',
     RAUTHY_URL: 'https://login.example/auth/v1',
     RAUTHY_KEY: 'test',
@@ -82,7 +122,7 @@ function environment(t, overrides = {}) {
     fields ? { method: 'POST', body: new URLSearchParams(fields), headers: {
       Origin: from, ...(cookie ? { Cookie: cookie } : {}),
     } } : {}), env);
-  return { accounts, code, db, email, get, post, proof, routes, setup, state, token, user };
+  return { accounts, code, db, email, env, get, post, pow, proof, routes, setup, state, token, user };
 }
 
 test('verifies recovery first, provisions once, and keeps the password with Rauthy', async t => {
@@ -126,6 +166,42 @@ test('retries account creation using the already-created forwarding address', as
   app.state.rauthyUnavailable = false;
   assert.equal((await app.post('/signup/verify', { code })).status, 200);
   assert.equal(app.routes.length, 1);
+});
+
+test('invite-only signup verifies mailbox ownership and permits one account per invited address', async t => {
+  const app = environment(t, { FIRST_PARTY_SIGNUP: '1' });
+  await app.post('/signup', { kind: 'personal', email: 'pending@example.com' });
+  const pendingCode = app.code();
+  app.env.LHD_PUBLIC_SIGNUP = 'invite';
+  app.env.LHD_SIGNUP_INVITED_EMAILS = ' invited@example.com ';
+  assert.match(await (await app.get('/signup')).text(), /Signup is by invitation/);
+  const denied = await app.post('/signup', { kind: 'personal', email: 'outside@example.com' });
+  assert.equal(app.email.length, 1);
+  assert.equal((await app.post('/signup/verify', { code: pendingCode })).status, 403);
+  const allowed = await app.post('/signup', { kind: 'personal', email: 'INVITED@example.com' });
+  assert.equal(await denied.text(), await allowed.text());
+  assert.equal(app.email.length, 2);
+  assert.equal((await app.post('/signup/verify', { code: app.code() })).status, 200);
+  await app.post('/signup', { kind: 'branded', name: 'second-account', email: 'invited@example.com' });
+  assert.equal((await app.post('/signup/verify', { code: app.code() })).status, 409);
+  assert.equal(app.accounts.size, 1);
+});
+
+test('paused signup blocks new accounts and allows already-created accounts to finish setup', async t => {
+  const app = environment(t);
+  const started = { name: 'started', email: 'first@example.com' };
+  await app.post('/signup', started);
+  const existingCode = app.code();
+  assert.equal((await app.post('/signup/verify', { code: existingCode })).status, 200);
+  await app.post('/signup', { name: 'pending', email: 'pending@example.com' });
+  const pendingCode = app.code();
+  app.env.LHD_PUBLIC_SIGNUP = '0';
+  assert.match(await (await app.get('/signup?pilot=1&source=officecraft')).text(), /Public signup is paused/);
+  assert.equal((await app.post('/signup', { name: 'new', email: 'new@example.com' })).status, 403);
+  assert.equal((await app.post('/signup/verify', { code: pendingCode })).status, 403);
+  assert.equal((await app.post('/signup/verify', { code: existingCode })).status, 200);
+  assert.equal(app.accounts.size, 1);
+  assert.equal(app.email.length, 2);
 });
 
 test('an existing Rauthy identity keeps ownership of its address', async t => {
@@ -205,4 +281,143 @@ test('an untracked setup link can resume the Rauthy-managed invitation route', a
   const update = await app.setup('/signup/setup', { user: app.user, token: app.token, action: 'password' });
   assert.equal(update.status, 410);
   assert.equal(app.state.credentialWrites, 0);
+});
+
+test('a one-email rollout pilot preserves standard signup for other addresses', async t => {
+  const app = environment(t, {
+    FIRST_PARTY_SIGNUP: '1', LHD_ONE_EMAIL_SIGNUP: '1', LHD_ONE_EMAIL_CANARY_EMAILS: 'pilot@example.com',
+  });
+  assert.equal((await app.post('/signup', { kind: 'personal', email: 'ordinary@example.com' })).status, 200);
+  assert.equal((await app.post('/signup', { kind: 'personal', email: 'pilot@example.com' })).status, 200);
+  assert.deepEqual(app.email.map(message => message.from.email), ['contact@lefthanddev.com', 'auth@lefthanddev.com']);
+  assert.equal((await app.post('/signup', { kind: 'branded', name: 'auth', email: 'other@example.com' })).status, 400);
+});
+
+for (const kind of ['personal', 'branded']) {
+  test(`${kind} one-email signup moves a verified inbox directly into setup`, async t => {
+    const app = environment(t, {
+      FIRST_PARTY_SIGNUP: '1',
+      LHD_ONE_EMAIL_SIGNUP: '1',
+      SETUP_ORIGIN: 'https://login.example',
+      ACTIVATION_RELAY_URL: 'https://relay.example',
+      ACTIVATION_RELAY_KEY: 'test-relay',
+    });
+    const saved = await app.post('/signup', {
+      kind, name: 'teacher', email: 'teacher@example.com', source: 'officecraft',
+    });
+    assert.equal(saved.status, 200);
+    assert.equal(app.email.length, 1);
+    assert.equal(app.email[0].from.email, 'auth@lefthanddev.com');
+    assert.equal(app.email[0].from.name, 'LeftHandDev');
+    assert.equal(app.state.reservations.length, 0);
+    assert.equal(app.accounts.size, 0);
+    const code = app.code();
+    const requestSetup = cookie => app.setup('/signup/setup', { action: 'verified-begin', code }, cookie);
+    assert.equal((await requestSetup()).status, 410);
+    const verifyPage = await app.get('/signup/verify');
+    assert.match(verifyPage.headers.get('Content-Security-Policy'), /form-action 'self' https:\/\/login\.example/);
+    const verified = await app.post('/signup/verify', { code });
+    assert.equal(verified.status, 303);
+    assert.equal(verified.headers.get('Location'), 'https://login.example/signup/setup#verified.' + code);
+    assert.deepEqual(app.state.reservations, [kind === 'personal' ? 'teacher@example.com' : 'teacher@lefthanddev.com']);
+    assert.equal(app.routes.length, kind === 'branded' ? 1 : 0);
+    const start = await requestSetup();
+    assert.match(await start.text(), /Set up your LeftHandDev account/);
+    const cookie = start.headers.getSetCookie()[0].split(';', 1)[0];
+    const done = await app.setup('/signup/setup', {
+      user: app.user, token: app.token, csrf: 'test-csrf', action: 'password',
+      password: 'test-password', confirm: 'test-password',
+    }, cookie);
+    assert.equal(done.headers.get('Location'), 'https://officecraft.lefthanddev.com/account');
+    assert.equal((await requestSetup()).status, 410);
+    assert.equal(app.email.length, 1);
+  });
+}
+
+test('signup exposes first-party recovery and keeps password reset requests private', async t => {
+  const app = environment(t, { FIRST_PARTY_SIGNUP: '1', LHD_PASSWORD_RECOVERY: '1', SETUP_ORIGIN: 'https://login.example' });
+  const landing = await app.get('/signup');
+  assert.match(await landing.text(), /href="\/signup\/forgot">Forgot password\?/);
+  const forgot = await app.get('/signup/forgot?next=https://outside.example/');
+  assert.equal(forgot.status, 200);
+  assert.equal(forgot.headers.get('Location'), null);
+  assert.equal(forgot.headers.get('Cache-Control'), 'no-store');
+  assert.match(await forgot.text(), /Send reset link/);
+  assert.equal((await app.get('/signup/_activation/signup/forgot')).status, 200);
+  const challenge = await app.post('/signup/forgot/challenge', {});
+  assert.equal(await challenge.text(), app.pow.slice(0, -1));
+  const fields = { email: ' First@Example.com ', pow: app.pow };
+  assert.equal((await app.post('/signup/forgot', fields, 'https://outside.example')).status, 403);
+  app.accounts.add('first@example.com');
+  const known = await app.post('/signup/forgot', fields);
+  const unknown = await app.post('/signup/forgot', { ...fields, email: 'unknown@example.com' });
+  assert.equal(known.status, 200);
+  assert.equal(unknown.status, 200);
+  assert.equal(await known.text(), await unknown.text());
+  assert.deepEqual(app.state.resetRequests, ['first@example.com', 'unknown@example.com']);
+  assert.equal((await app.get('/signup/sign-in')).headers.get('Location'),
+    'https://login.example/auth/v1/account');
+  assert.equal(app.email.length, 0);
+});
+
+test('a recovery email opens a first-party form and preserves Rauthy passkey protection', async t => {
+  const app = environment(t, { FIRST_PARTY_SIGNUP: '1', LHD_PASSWORD_RECOVERY: '1', SETUP_ORIGIN: 'https://login.example' });
+  const link = await app.setup(`/auth/v1/users/${app.user}/reset/${app.token}?type=password_reset`);
+  assert.equal(link.status, 303);
+  assert.equal(link.headers.get('Location'), `/signup/setup?reset=1#reset.${app.user}.${app.token}`);
+  assert.match(await (await app.setup('/signup/setup?reset=1')).text(), /Reset your password/);
+  const data = { user: app.user, token: app.token };
+  const start = await app.setup('/signup/setup', { ...data, action: 'reset-begin' });
+  assert.match(await start.text(), /Choose a new password/);
+  const cookie = start.headers.getSetCookie()[0].split(';', 1)[0];
+  const credentials = { ...data, action: 'reset-password', csrf: 'test-csrf', password: 'testing-password', confirm: 'testing-password' };
+  assert.equal((await app.setup('/signup/setup', credentials)).status, 403);
+  assert.equal((await app.setup('/signup/setup', credentials, cookie, 'https://outside.example')).status, 403);
+  app.state.passkeyRequired = true;
+  assert.equal((await app.setup('/signup/setup', credentials, cookie)).status, 409);
+  assert.equal(app.state.credentialWrites, 0);
+  const done = await app.setup('/signup/setup', { ...credentials, mfa_code: 'a'.repeat(48) }, cookie);
+  assert.equal(done.status, 200);
+  assert.equal(done.headers.get('Location'), null);
+  assert.match(done.headers.getSetCookie()[0], /Max-Age=0/);
+  assert.equal(app.state.credentialWrites, 1);
+});
+
+test('only the authorized LeftHandDev subject can email an invitation', async t => {
+  const app = environment(t, {
+    FIRST_PARTY_SIGNUP: '1', LHD_PUBLIC_SIGNUP: 'invite',
+    LHD_INVITE_ADMIN_SUB: 'owner-sub', LHD_INVITE_OIDC_CLIENT: 'invite-admin',
+    LHD_INVITE_SESSION_KEY: 'test-key-longer-than-thirty-two-bytes',
+  });
+  const path = '/signup/admin';
+  const email = 'invitee@example.com';
+  const post = (cookie, from = origin) => worker.fetch(new Request(origin + path, {
+    method: 'POST', headers: { Origin: from, Cookie: cookie },
+    body: new URLSearchParams({ email }),
+  }), app.env);
+
+  assert.equal((await post('')).status, 403);
+  const start = await app.get(path + '/login');
+  const url = new URL(start.headers.get('Location'));
+  assert.equal(url.searchParams.get('code_challenge_method'), 'S256');
+  const state = url.searchParams.get('state');
+  const pendingCookie = start.headers.get('Set-Cookie').split(';', 1)[0];
+  const callback = (code, value) => worker.fetch(new Request(origin + path + '/callback?' +
+    new URLSearchParams({ code, state: value }), { headers: { Cookie: pendingCookie } }), app.env);
+  assert.equal((await callback('owner', 'incorrect-state')).status, 403);
+  assert.equal((await callback('someone-else', state)).status, 403);
+
+  const result = await callback('owner', state);
+  assert.equal(result.status, 303);
+  const ownerCookie = result.headers.get('Set-Cookie').split(';', 1)[0];
+  assert.equal((await post(ownerCookie, 'https://elsewhere.example')).status, 403);
+  assert.equal((await post(ownerCookie)).status, 200);
+  assert.equal((await post(ownerCookie)).status, 429);
+  assert.equal(app.email[0].to, email);
+  assert.equal(app.email[0].subject, 'Your LeftHandDev invitation');
+
+  await app.post('/signup', { kind: 'personal', email });
+  assert.equal(app.email.length, 2);
+  assert.equal((await app.post('/signup/verify', { code: app.code() })).status, 200);
+  assert.equal(app.accounts.size, 1);
 });

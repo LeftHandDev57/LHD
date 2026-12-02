@@ -12,6 +12,7 @@ const products = {
 };
 
 export function destination(source, returnPath) {
+  if (source === 'lefthandcloud') return { source, path: '/files/spaces/personal' };
   if (!Object.hasOwn(products, source)) return { source: '', path: '/' };
   if (source === 'officecraft') return { source, path: '/account' };
   return { source, path: localPath(returnPath) };
@@ -35,7 +36,10 @@ function localPath(path) {
 
 export function continuation(env, signup) {
   const { source, path } = destination(signup.source, signup.return_path);
-  if (!source) return { name: 'Left Hand Dev', url: env.SITE_ORIGIN + '/' };
+  if (source === 'lefthandcloud' && env.SIGNUP_LOOPBACK === '1') {
+    return { name: 'LeftHandCloud', url: 'http://localhost:19200' + path };
+  }
+  if (!Object.hasOwn(products, source)) return { name: 'LeftHandDev', url: env.SITE_ORIGIN + '/' };
   const app = products[source];
   const origin = env.SIGNUP_LOOPBACK === '1' ? app.staging : app.production;
   return {
