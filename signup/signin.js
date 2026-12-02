@@ -1,33 +1,23 @@
 import { page } from './views.js';
-import { accountRoutes, accountScript, accountView, signedOutView } from './account.js';
+import { accountScript, accountView, signedOutView } from './account.js';
 
-// Branded sign-in and account pages for every LeftHandDev app. They run on the login origin
-// (SETUP_ORIGIN) so Rauthy's __Host- cookies and WebAuthn RP origin stay valid, and they replace
-// Rauthy's own screens. The browser never sees a Rauthy screen; this Worker relays an allow-list
-// of Rauthy calls on the same origin. Off unless LHD_BRANDED_LOGIN=1.
+// Branded sign-in, account and sign-out pages for every LeftHandDev app. They are served on the
+// login origin (SETUP_ORIGIN) so Rauthy's __Host- cookies and WebAuthn RP origin stay valid, and
+// they replace Rauthy's own screens.
 //
-// With LHD_RAUTHY_PASSTHROUGH=1 (and RAUTHY_UPSTREAM set) the Worker also fronts the whole login
-// origin: every other request is forwarded to Rauthy, and browser page visits to Rauthy's own
-// screens are redirected to the branded ones. Rauthy's admin pages stay reachable by path.
+// The proxy in front of Rauthy sends only page visits (requests that ask for text/html) and these
+// static files to this Worker. Every call the pages make to Rauthy goes straight from the user's
+// browser to Rauthy, so Rauthy sees the real client address and this Worker never handles a
+// password, a session cookie or a token. Off unless LHD_BRANDED_LOGIN=1.
 
 const authorizePath = '/auth/v1/oidc/authorize';
 const logoutPath = '/auth/v1/oidc/logout';
-const signinRoutes = [
-  ['POST', /^\/auth\/v1\/pow$/],
-  ['POST', /^\/auth\/v1\/oidc\/authorize$/],
-  ['POST', /^\/auth\/v1\/users\/webauthn_(start|finish)$/],
-];
-const relayRoutes = [...signinRoutes, ...accountRoutes];
-const adminNavigation = ['/auth/v1/admin', '/auth/v1/_app/', '/auth/v1/static/', '/auth/v1/oidc/callback', '/auth/v1/.well-known/', '/auth/v1/oidc/certs'];
-const bodyLimit = 16 * 1024;
-const authorizeParams = ['client_id', 'redirect_uri', 'state', 'nonce', 'scope', 'code_challenge', 'code_challenge_method'];
+// Rauthy's own pages that a signed-in person would otherwise land on.
+const rawPages = new Set(['/auth/v1', '/auth/v1/', '/auth/v1/account', '/auth/v1/account/']);
+// The proxy forwards these under this prefix because the Worker is routed on the site origin.
+const proxyPrefix = '/signup/_activation';
 
 export const brandedLoginEnabled = env => env.LHD_BRANDED_LOGIN === '1' && URL.canParse(env.SETUP_ORIGIN ?? '');
-
-const upstream = (env, path, search = '') => {
-  const base = env.RAUTHY_UPSTREAM || new URL(env.RAUTHY_URL).origin;
-  return new URL(base).origin + path + search;
-};
 
 const script = `
 const form = document.querySelector('#signin');
@@ -45,10 +35,20 @@ const base = {
   code_challenge_method: query.get('code_challenge_method') ?? 'S256',
 };
 const failed = new Error();
+let csrf = '';
 const json = (path, body) => fetch(path, {
   method: 'POST', credentials: 'same-origin', redirect: 'manual',
-  headers: {'Content-Type': 'application/json', 'X-CSRF-Token': form.dataset.csrf}, body: JSON.stringify(body),
+  headers: {'Content-Type': 'application/json', 'X-CSRF-Token': csrf}, body: JSON.stringify(body),
 });
+
+// Rauthy starts the session and hands out its CSRF token when the authorize address is visited.
+// Ask for it as a script (not a page visit) so the request reaches Rauthy and not this page.
+async function start() {
+  const visit = await fetch(location.pathname + location.search, {credentials: 'same-origin', headers: {Accept: '*/*'}});
+  if (!visit.ok) throw failed;
+  csrf = (await visit.text()).match(/<template id="tpl_csrf_token">([\\w-]{16,128})<\\/template>/)?.[1] ?? '';
+  if (!csrf) throw failed;
+}
 
 async function solve(challenge) {
   const difficulty = Number(challenge.split(':')[1]);
@@ -83,9 +83,9 @@ function proceed(location) {
 }
 
 async function passkey(code) {
-  const start = await json('/auth/v1/users/webauthn_start', {purpose: {Login: code}});
-  if (!start.ok) throw failed;
-  const {code: challengeCode, rcr} = await start.json();
+  const begin = await json('/auth/v1/users/webauthn_start', {purpose: {Login: code}});
+  if (!begin.ok) throw failed;
+  const {code: challengeCode, rcr} = await begin.json();
   const options = rcr.publicKey;
   const credential = await navigator.credentials.get({publicKey: {
     ...options,
@@ -108,12 +108,21 @@ async function passkey(code) {
   proceed(finish.headers.get('location') || (await finish.json()).loc);
 }
 
+const ready = (async () => {
+  if (!base.client_id || !base.redirect_uri) throw failed;
+  await start();
+})().then(() => { button.disabled = false; status.textContent = ''; }, () => {
+  status.textContent = 'This app can’t sign you in right now. Go back to the app and try again.';
+  throw failed;
+});
+ready.catch(() => {});
+
 form.addEventListener('submit', async event => {
   event.preventDefault();
   button.disabled = true;
   status.textContent = 'Signing in…';
   try {
-    if (!base.client_id || !base.redirect_uri) throw failed;
+    await ready;
     const challenge = await fetch('/auth/v1/pow', {method: 'POST', credentials: 'same-origin'});
     if (!challenge.ok) throw failed;
     const pow = await solve(await challenge.text());
@@ -127,6 +136,10 @@ form.addEventListener('submit', async event => {
     }
     throw failed;
   } catch {
+    if (!csrf) {
+      status.textContent = 'This app can’t sign you in right now. Go back to the app and try again.';
+      return;
+    }
     status.textContent = 'That email or password didn’t work. Check them and try again.';
     form.elements.password.value = '';
     form.elements.password.focus();
@@ -135,66 +148,36 @@ form.addEventListener('submit', async event => {
 });
 `;
 
-const response = (body, status = 200, type = 'text/plain; charset=utf-8', headers = {}) =>
-  new Response(body, { status, headers: { 'Cache-Control': 'no-store', 'Content-Type': type, 'X-Content-Type-Options': 'nosniff', ...headers } });
+const response = (body, status = 200, type = 'text/plain; charset=utf-8') =>
+  new Response(body, { status, headers: { 'Cache-Control': 'no-store', 'Content-Type': type, 'X-Content-Type-Options': 'nosniff' } });
 
-function view(csrf) {
-  const result = page('Sign in', `
+const withConnect = result => {
+  result.headers.set('Content-Security-Policy', result.headers.get('Content-Security-Policy') + "; connect-src 'self'");
+  return result;
+};
+
+const view = () => withConnect(page('Sign in', `
 <p>Use your LeftHandDev account. One sign-in works across every app.</p>
-<form id="signin" method="post" action="javascript:void(0)" data-csrf="${csrf}">
+<form id="signin" method="post" action="javascript:void(0)">
 <label for="email">Email address</label>
 <input id="email" name="email" type="email" autocomplete="username webauthn" maxlength="254" required autofocus>
 <label for="password">Password</label>
 <input id="password" name="password" type="password" autocomplete="current-password" maxlength="256" required>
-<button>Sign in</button></form>
+<button disabled>Sign in</button></form>
 <p id="signin-status" role="status" aria-live="polite"></p>
 <p><a href="/signup/forgot">Forgot password?</a></p>
 <noscript>Enable JavaScript to sign in.</noscript>
-<script src="/signin/app.js" defer></script>`, 200, '<nav aria-label="Account"><a href="/signup/">Create an account</a></nav>');
-  const csp = result.headers.get('Content-Security-Policy');
-  result.headers.set('Content-Security-Policy', csp + "; connect-src 'self'");
-  return result;
-}
+<script src="/signin/app.js" defer></script>`, 200, '<nav aria-label="Account"><a href="https://lefthanddev.com/signup/">Create an account</a></nav>'));
 
-const unavailable = () => page('Sign in is unavailable', '<p>Try again in a moment.</p>', 503);
-
-function relayHeaders(source) {
-  const headers = new Headers({ 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
-  const type = source.headers.get('Content-Type');
-  if (type) headers.set('Content-Type', type);
-  const location = source.headers.get('Location');
-  if (location) headers.set('Location', location);
-  for (const cookie of source.headers.getSetCookie()) headers.append('Set-Cookie', cookie);
-  return headers;
-}
-
-async function readLimited(request) {
-  const reader = request.body?.getReader();
-  if (!reader) return '';
-  const decoder = new TextDecoder();
-  let body = '';
-  let length = 0;
-  for (;;) {
-    const { value, done } = await reader.read();
-    if (done) return body + decoder.decode();
-    length += value.length;
-    if (length > bodyLimit) {
-      await reader.cancel();
-      return null;
-    }
-    body += decoder.decode(value, { stream: true });
-  }
-}
+const unavailable = () => page('Sign in is unavailable', '<p>Go back to the app and try again in a moment.</p>', 400);
 
 export const brandedAccountUrl = env => env.SETUP_ORIGIN + '/account';
-
-const passthroughEnabled = env => env.LHD_RAUTHY_PASSTHROUGH === '1' && URL.canParse(env.RAUTHY_UPSTREAM ?? '');
 
 const isNavigation = request => request.method === 'GET' &&
   (request.headers.get('Sec-Fetch-Mode') === 'navigate' ||
     (!request.headers.get('Sec-Fetch-Mode') && (request.headers.get('Accept') ?? '').includes('text/html')));
 
-const redirect = (location, status = 302) => new Response(null, { status, headers: { Location: location, 'Cache-Control': 'no-store' } });
+const redirect = location => new Response(null, { status: 302, headers: { Location: location, 'Cache-Control': 'no-store' } });
 
 const logoutScript = `
 const button = document.querySelector('#signout');
@@ -203,13 +186,17 @@ button.addEventListener('click', async () => {
   button.disabled = true;
   try {
     const token = await (await fetch('/auth/v1/oidc/sessioninfo/xsrf', {credentials: 'same-origin'})).json();
-    const result = await fetch('/auth/v1/oidc/logout' + location.search, {
+    const query = new URLSearchParams(location.search);
+    const body = new URLSearchParams();
+    for (const name of ['post_logout_redirect_uri', 'id_token_hint', 'state']) if (query.get(name)) body.set(name, query.get(name));
+    // Rauthy answers with a redirect, which a script cannot read. Stopping at it is enough: the
+    // session is already ended. We never follow a redirect target we did not choose.
+    const result = await fetch('/auth/v1/oidc/logout', {
       method: 'POST', credentials: 'same-origin', redirect: 'manual',
-      headers: {'X-CSRF-Token': token.csrf_token ?? '', 'Content-Type': 'application/x-www-form-urlencoded'},
+      headers: {'X-CSRF-Token': token.csrf_token ?? '', 'Content-Type': 'application/x-www-form-urlencoded'}, body,
     });
-    const next = result.headers.get('location');
-    const target = next ? new URL(next, location.href) : null;
-    location.replace(target && ['https:', 'http:'].includes(target.protocol) ? target.href : '/signin/signed-out');
+    if (!result.ok && result.type !== 'opaqueredirect') throw new Error();
+    location.replace('/signin/signed-out');
   } catch {
     status.textContent = 'You couldn’t be signed out. Try again.';
     button.disabled = false;
@@ -217,105 +204,37 @@ button.addEventListener('click', async () => {
 });
 `;
 
-function logoutView() {
-  const result = page('Sign out?', `
+const logoutView = () => withConnect(page('Sign out?', `
 <p>You’ll be signed out of LeftHandDev on this device.</p>
 <button id="signout" type="button">Sign out</button>
 <p id="signout-status" role="status"></p>
 <p><a href="/account">Cancel</a></p>
-<script src="/signin/logout.js" defer></script>`, 200, '<nav aria-label="Account"><a href="/">LeftHandDev home</a></nav>');
-  result.headers.set('Content-Security-Policy', result.headers.get('Content-Security-Policy') + "; connect-src 'self'");
-  return result;
+<script src="/signin/logout.js" defer></script>`, 200, '<nav aria-label="Account"><a href="https://lefthanddev.com/">LeftHandDev home</a></nav>'));
+
+// The same page is reached as the login origin directly (tests, local use) or, in production,
+// through the proxy on the site origin under proxyPrefix.
+function loginUrl(url, env) {
+  if (url.origin === env.SETUP_ORIGIN) return url;
+  if (url.origin === env.SITE_ORIGIN && url.pathname.startsWith(proxyPrefix + '/')) {
+    return new URL(env.SETUP_ORIGIN + url.pathname.slice(proxyPrefix.length) + url.search);
+  }
+  return null;
 }
 
-async function passThrough(request, env, url) {
+export async function handleSignin(request, env, original) {
+  if (!brandedLoginEnabled(env) || request.method !== 'GET') return null;
+  const url = loginUrl(original, env);
+  if (!url) return null;
   const { pathname } = url;
-  if (pathname.startsWith('/auth/v1/') && isNavigation(request) &&
-      !adminNavigation.some(prefix => pathname.startsWith(prefix)) &&
-      // Emailed reset links still open Rauthy's own page: its reset call needs a browser-only CSRF check.
-      !/^\/auth\/v1\/users\/[A-Za-z0-9]+\/reset\//.test(pathname)) {
-    return redirect(pathname === '/auth/v1/users/register' ? '/signup/' : '/account');
+  if (pathname === '/signin/app.js') return response(script, 200, 'text/javascript; charset=utf-8');
+  if (pathname === '/signin/logout.js') return response(logoutScript, 200, 'text/javascript; charset=utf-8');
+  if (pathname === '/account') return accountView();
+  if (pathname === '/account/app.js') return response(accountScript, 200, 'text/javascript; charset=utf-8');
+  if (pathname === '/signin/signed-out') return signedOutView();
+  if (pathname === logoutPath && isNavigation(request)) return logoutView();
+  if (rawPages.has(pathname) && isNavigation(request)) return redirect('/account');
+  if (pathname === authorizePath && isNavigation(request)) {
+    return ['client_id', 'redirect_uri'].every(name => url.searchParams.get(name)) ? view() : unavailable();
   }
-  // The timeout covers waiting for Rauthy's response, not streaming a large body to the browser.
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 15000);
-  try {
-    const target = new URL(pathname + url.search, new URL(env.RAUTHY_UPSTREAM).origin);
-    const out = await fetch(new Request(target, request), { redirect: 'manual', signal: controller.signal });
-    return new Response(out.body, { status: out.status, headers: out.headers });
-  } catch {
-    return page('Sign in is unavailable', '<p>Try again in a moment.</p>', 503);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-export async function handleSignin(request, env, url) {
-  if (!brandedLoginEnabled(env) || url.origin !== env.SETUP_ORIGIN) return null;
-  const { pathname } = url;
-  if (request.method === 'GET' && pathname === '/signin/app.js') {
-    return response(script, 200, 'text/javascript; charset=utf-8');
-  }
-  if (request.method === 'GET' && pathname === '/signin/logout.js') {
-    return response(logoutScript, 200, 'text/javascript; charset=utf-8');
-  }
-  if (request.method === 'GET' && pathname === '/account') return accountView();
-  if (request.method === 'GET' && pathname === '/account/app.js') {
-    return response(accountScript, 200, 'text/javascript; charset=utf-8');
-  }
-  if (request.method === 'GET' && pathname === '/signin/signed-out') return signedOutView();
-  if (request.method === 'GET' && pathname === logoutPath && isNavigation(request)) return logoutView();
-  if (request.method === 'GET' && pathname === authorizePath) {
-    // A browser arrives here from an app. Rauthy must still see the visit so it sets the session
-    // cookies the later calls need, but the page the user gets is ours.
-    if (!authorizeParams.slice(0, 2).every(name => url.searchParams.get(name))) return unavailable();
-    try {
-      const visit = await fetch(upstream(env, pathname, url.search), {
-        redirect: 'manual', signal: AbortSignal.timeout(8000),
-        headers: { Cookie: request.headers.get('Cookie') ?? '', 'User-Agent': request.headers.get('User-Agent') ?? '' },
-      });
-      if (visit.status !== 200) return page('This app can’t sign you in', '<p>Go back to the app and try again.</p>', 400);
-      // Rauthy embeds the CSRF token for this session in its own page. Our page sends it back.
-      const csrf = (await visit.text()).match(/<template id="tpl_csrf_token">([A-Za-z0-9_-]{16,128})<\/template>/)?.[1];
-      if (!csrf) return unavailable();
-      const result = view(csrf);
-      for (const cookie of visit.headers.getSetCookie()) result.headers.append('Set-Cookie', cookie);
-      return result;
-    } catch {
-      return unavailable();
-    }
-  }
-  if (relayRoutes.some(([method, pattern]) => method === request.method && pattern.test(pathname))) {
-    const writes = request.method !== 'GET';
-    if (writes && request.headers.get('Origin') !== url.origin) return response('Use the LeftHandDev sign-in page.', 403);
-    const body = writes ? await readLimited(request) : '';
-    if (body === null) return response('Request too large.', 413);
-    const csrf = request.headers.get('X-CSRF-Token');
-    if (csrf !== null && !/^[A-Za-z0-9_-]{16,128}$/.test(csrf)) return response('Invalid request.', 400);
-    const contentType = (request.headers.get('Content-Type') ?? '').split(';')[0].trim().toLowerCase();
-    if (contentType && !['application/json', 'application/x-www-form-urlencoded'].includes(contentType)) return response('Invalid request.', 415);
-    try {
-      const relay = await fetch(upstream(env, pathname, pathname === logoutPath ? url.search : ''), {
-        method: request.method, redirect: 'manual', signal: AbortSignal.timeout(10000),
-        headers: {
-          Cookie: request.headers.get('Cookie') ?? '',
-          ...(writes ? { Origin: url.origin } : {}),
-          ...(csrf ? { 'X-CSRF-Token': csrf } : {}),
-          ...(contentType ? { 'Content-Type': contentType } : {}),
-          'User-Agent': request.headers.get('User-Agent') ?? '',
-        },
-        ...(body ? { body } : {}),
-      });
-      // A browser cannot read a redirect's Location from a script, so report it as a plain 202.
-      const status = relay.status >= 300 && relay.status < 400 ? 202 : relay.status;
-      return new Response(relay.body, { status, headers: relayHeaders(relay) });
-    } catch {
-      return response('Sign-in is temporarily unavailable.', 503);
-    }
-  }
-  // The Worker's own signup and recovery pages live under /signup. Everything else on this origin
-  // belongs to Rauthy and the proxy in front of it.
-  const owned = pathname === '/signup' || pathname.startsWith('/signup/');
-  if (!owned && passthroughEnabled(env)) return passThrough(request, env, url);
   return null;
 }

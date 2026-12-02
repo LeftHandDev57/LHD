@@ -1,114 +1,88 @@
-# LeftHandDev unified login: design for review
+# LeftHandDev unified login
 
-Status: built and tested locally, uncommitted, not deployed. Off unless `LHD_BRANDED_LOGIN=1`.
-Goal: one branded LeftHandDev sign-in for every app. Users never see a Rauthy screen.
+Goal: one branded LeftHandDev sign-in for every app. Users never see a Rauthy screen. Rauthy (0.37.2) stays the identity provider, the issuer stays `https://login.lefthanddev.com/auth/v1`, and apps keep their OIDC clients unchanged.
 
-## What is built (LHD/signup)
+Off unless the Worker has `LHD_BRANDED_LOGIN=1` and Traefik has the two routers below. Removing the routers restores Rauthy's own screens.
 
-- `signin.js`: branded sign-in (password, then passkey as second factor), relay of an allow-list of Rauthy calls, branded sign-out, optional pass-through that fronts the whole login origin.
-- `account.js`: branded account page (name, password, passkeys, sign out). Uses the session cookie from sign-in, so no token exchange and no extra OIDC client.
-- `signin.test.mjs`: 15 unit tests. `signup.test.mjs`: 17 existing tests, unchanged and passing.
-- Verified in a real browser against a throwaway Rauthy 0.37.2: password sign-in, wrong password, password + passkey, profile edit, password change, passkey add and remove (passkey-confirmed once one exists), sign out, app-initiated logout, raw Rauthy URLs redirected to branded pages, admin pages still reachable, and a standard app-style OIDC code flow (PKCE S256, `openid email`, `prompt=login`) ending in a valid ID token (state, nonce, issuer correct). Apps need no code change.
-
-## Known gaps
-
-- **Password-reset link**: the emailed link still opens Rauthy's own page. Its reset call requires a CSRF token that Rauthy does not accept from a relayed request, and I could not find the delivery mechanism. Left on Rauthy's page deliberately so resets keep working. Needs a Rauthy-side answer (or reading its source) before it can be branded.
-- **Sign-up and invite flows** already use the existing branded Worker pages.
-- **Not tested**: a real hardware passkey, Cloudflare's runtime (tests ran in Node), the production Traefik routing, `prompt=login` semantics beyond a forced credential entry.
-- **Admin exception** is by path (`/auth/v1/admin`, assets, callback). An IP or VPN allow-list is not built.
-
-## Deployment checklist (nothing here has been done)
-
-1. Rauthy: checked on the VPS (read-only): `rp_id = 'login.lefthanddev.com'`, `rp_origin = 'https://login.lefthanddev.com:443'`, `pub_url = 'login.lefthanddev.com'`. The branded pages are served from that same host, so passkeys work with no Rauthy change. Do not change `rp_id`: it would invalidate any passkey already enrolled. Moving it to `lefthanddev.com` (tested locally with `lhd.test`) only matters if passkeys must work on other `*.lefthanddev.com` hosts.
-2. Worker: route `login.lefthanddev.com/*` to it (`wrangler.toml` currently routes only `lefthanddev.com/signup*`).
-3. Worker vars: `LHD_BRANDED_LOGIN=1`, `LHD_RAUTHY_PASSTHROUGH=1`, and `RAUTHY_UPSTREAM` set to an origin that reaches Traefik/Rauthy without going back through the Worker (a separate hostname). Routes that Traefik serves other than Rauthy, such as `/lhd-activation`, must still resolve through that upstream.
-4. Roll out with the flag on a staging hostname first, then production. Turning the flag off restores Rauthy's own screens.
-5. Then migrate apps one at a time, rāSHio first. They keep their OIDC client; only the user-visible screens change.
-
-## Cutover runbook (checked read-only on 2026-12-02, nothing changed)
-
-What production looks like today:
-- `login.lefthanddev.com` has a DNS-only A record straight to the VPS (`15.204.118.73`), not proxied by Cloudflare. A Worker route only runs on proxied records, so the record must be switched to proxied (orange cloud) first.
-- On the VPS, Rauthy (`hosted-rauthy-rauthy-1`, network alias `rauthy-login`) is reached through Pangolin and its Traefik, not a standalone Traefik. Routes live in Pangolin, not in a file under `/opt`.
-- The Wrangler login can write Workers and routes, but has only read access to zones, so it cannot edit DNS. DNS changes need the dashboard or a DNS-scoped token.
-
-Steps, in order, each reversible:
-1. Pangolin: add a hidden resource for a new upstream host (e.g. `origin.lefthanddev.com`) that points at the same Rauthy target as `login.lefthanddev.com`. Do not change the existing one.
-2. Cloudflare DNS: add `origin.lefthanddev.com` A to `15.204.118.73`, DNS-only.
-3. Check `https://origin.lefthanddev.com/auth/v1/.well-known/openid-configuration` returns Rauthy's discovery document.
-4. Deploy the Worker with `RAUTHY_UPSTREAM=https://origin.lefthanddev.com`, `LHD_RAUTHY_PASSTHROUGH=1`, and `LHD_BRANDED_LOGIN=0`. Add the route `login.lefthanddev.com/*` to `wrangler.toml` but do not yet switch the DNS record.
-5. Switch the `login` DNS record to proxied. Sign in through Rauthy's own page and run an app login to confirm the pass-through changes nothing. Roll back by switching the record back to DNS-only.
-6. Set `LHD_BRANDED_LOGIN=1` and redeploy. Test with a throwaway account, then with an app. Roll back by setting it to `0`.
-
-Open risk: Cloudflare proxying changes the client IP and TLS path for Rauthy. Check that Rauthy's rate limiting still sees real client IPs (`CF-Connecting-IP`) before step 5.
-
-## Evidence this rests on
-
-Captured against a throwaway Rauthy 0.37.2 (localhost only, torn down). Not tested against production.
-
-- Password sign-in: `POST /pow`, then `POST /oidc/authorize` twice (email-only returns a generic `401`; with password it returns `202` + `Location`, or `200 {code, exp}` when a passkey is the second factor).
-- Passkey second factor: `POST /users/webauthn_start`, browser signs, `POST /users/webauthn_finish` returns `202`.
-- Passkey registration: `POST /users/{id}/mfa_token` (password), then `webauthn/register/start` and `/finish`.
-- Not captured: TOTP, account settings edits, password-reset completion.
-- `LHD/signup` already proxies `/pow` and `/users/request_reset`, and the browser solves the proof of work (`recovery.js`, `verify.js`). That is the pattern to reuse.
-
-## Architecture
+## How it works
 
 ```
-app (rashio, bookSHelf, ...)            lefthanddev.com Worker              Rauthy
-  | 1. redirect to /signin?client=...      |                                  |
-  |--------------------------------------->| 2. branded form (same origin)    |
-  |                                        | 3. proxied /pow + /authorize --->|
-  |                                        |<--- 4. Location / code ----------|
-  | 5. back to app callback (code)         |                                  |
-  |<---------------------------------------|                                  |
-  | 6. app exchanges code at /oidc/token (server to server)                   |
+browser ── GET page (Accept: text/html) ──> Traefik ──> Worker (lefthanddev.com/signup/_activation/...)  branded page
+browser ── fetch/POST/script ─────────────> Traefik ──> Rauthy                                           real API
 ```
 
-1. **Shell.** Extend `LHD/signup` (already routed at `lefthanddev.com/signup*`) with `/signin`, `/account`, `/reset`. The browser only ever talks to `lefthanddev.com`.
-2. **Proxy.** The Worker forwards `/pow`, `/oidc/authorize`, `/users/webauthn_*` to `login.lefthanddev.com/auth/v1`, allow-listed by path, rate limited like signup.
-3. **Cookies.** Rauthy's session cookies belong to `login.lefthanddev.com`. The Worker must carry them for the user, rewriting the cookie domain to `lefthanddev.com`. This is the riskiest piece and needs a prototype.
-4. **WebAuthn origin.** Passkeys bind to the RP origin. Rauthy's `RP_ID` / `RP_ORIGIN` must match the origin the browser sees. Changing them invalidates passkeys already registered, so decide before anyone enrolls.
-5. **Apps.** Each app keeps its OIDC client but its authorize redirect points at the branded `/signin` (which finishes the same authorization-code flow). No app handles passwords.
+- Traefik sends only page visits and four static files to the Worker, using the same pattern already used for `/signup/setup`: forwarded to `https://lefthanddev.com` with the `/signup/_activation` prefix added and the Host header not passed.
+- Everything else, including every call the pages make, goes straight from the user's browser to Rauthy. Rauthy therefore sees the real client address (it validates session IPs and trusts only Traefik for `X-Forwarded-For`), and the Worker never handles a password, a session cookie or a token.
+- A page visit to `/auth/v1/oidc/authorize` gets the branded sign-in. Its script then fetches the same address as a script (`Accept: */*`), which Traefik leaves to Rauthy. That sets Rauthy's session cookies and hands back its CSRF token, then the page runs the normal sign-in calls: `/pow`, `/oidc/authorize`, and for a passkey second factor `/users/webauthn_start` and `/users/webauthn_finish`.
+- Sign-in with `state=account` (the branded account page) ends at `/account`; any app's flow ends at its own callback.
+- Raw Rauthy browser pages (`/auth/v1`, `/auth/v1/account`) redirect to `/account`. Admin pages, assets, the callback, `.well-known` and the emailed reset links are untouched.
+- Sign-out: the confirmation page posts Rauthy's logout with its CSRF header and stops at the redirect reply, then shows the branded signed-out page. Rauthy's own page behaves the same way. The Worker never follows a redirect target it did not choose.
+- Password reset: emailed reset links already go to the branded `/signup/setup` page through existing Traefik rules. That flow is unchanged.
 
-## Screens
+Code (all in `signup/`): `signin.js` (sign-in, sign-out, redirects), `account.js` (account page: name, password, passkeys, sign out), tests in `signin.test.mjs`.
 
-| Screen | Needs | Status |
-|---|---|---|
-| Sign in (email, password) | pow + authorize | captured |
-| Passkey second step | webauthn_start/finish | captured |
-| Passkey enrollment | mfa_token + register | captured |
-| Sign up / invite | existing signup Worker | exists |
-| Forgot password | pow + request_reset | exists |
-| Reset password (from emailed link) | reset endpoint | not captured |
-| TOTP / other MFA | unknown | not captured |
-| Account settings | profile, password, devices | not captured |
+## Traefik rules to add
 
-## Decisions made
+Edit `/opt/pangolin/config/traefik/dynamic_config.yml` carefully: it holds Pangolin's own routers, so back it up first and add to it, never replace it. Insert these two routers under `http.routers`; the existing middleware `lhd-first-party-upstream-path` and service `lhd-first-party-canary` are reused.
 
-1. Passkeys bind to `lefthanddev.com`.
-2. Rauthy's own pages are blocked for browsers. The owner keeps an admin exception (still to be chosen: allow-list the `/auth/v1/admin*` path, or allow-list by IP/VPN).
-3. rāSHio moves first.
-4. Cookie handling was prototyped first (below).
+```yaml
+    lhd-branded-login-files:
+      rule: Host(`login.lefthanddev.com`) && Method(`GET`) && (Path(`/signin/app.js`) || Path(`/signin/logout.js`) || Path(`/signin/signed-out`) || Path(`/account`) || Path(`/account/app.js`))
+      entryPoints:
+      - websecure
+      service: lhd-first-party-canary
+      middlewares:
+      - lhd-first-party-upstream-path
+      priority: 405
+      tls:
+        certResolver: letsencrypt
+    lhd-branded-login-pages:
+      rule: Host(`login.lefthanddev.com`) && Method(`GET`) && HeaderRegexp(`Accept`, `text/html`) && (Path(`/auth/v1/oidc/authorize`) || Path(`/auth/v1/oidc/logout`) || Path(`/auth/v1`) || Path(`/auth/v1/`) || Path(`/auth/v1/account`))
+      entryPoints:
+      - websecure
+      service: lhd-first-party-canary
+      middlewares:
+      - lhd-first-party-upstream-path
+      priority: 406
+      tls:
+        certResolver: letsencrypt
+```
 
-## Cookie prototype result (local, throwaway Rauthy)
+Worker: set `LHD_BRANDED_LOGIN = "1"` in `wrangler.toml` and deploy. Deploying first is harmless because nothing routes to those pages until the Traefik routers exist.
 
-A local HTTPS proxy on a different origin than Rauthy passed a full password + passkey second-factor sign-in and a passkey enrollment. Rauthy's session cookies are `__Host-` prefixed (no Domain, Secure, Path=/), so they bind to whatever host the browser sees and need no rewriting. This is lower risk than assumed in "Architecture" item 3.
+Rollback: restore the backed-up `dynamic_config.yml` (Traefik reloads it) or set `LHD_BRANDED_LOGIN=0`.
 
-Consequence to settle before building: Rauthy derives its issuer, redirect URIs and WebAuthn origin from its public URL. Serving the flow from `lefthanddev.com` means setting that public URL to `lefthanddev.com`, which changes the issuer (`iss`) that every app client sees. Either migrate all clients together, or keep `login.lefthanddev.com` as the issuer and accept that passkeys then bind to it. This conflicts with decision 1 and needs a call.
+## Production Rauthy settings (read-only check, 2026-12-02)
 
-### Resolution (owner decision: keep the issuer)
+`rp_id = 'login.lefthanddev.com'`, `rp_origin = 'https://login.lefthanddev.com:443'`, `pub_url = 'login.lefthanddev.com'`, `proxy_mode = true`. The branded pages are served on that same host, so passkeys work with no Rauthy change. Do not change `rp_id`: it would invalidate any passkey already enrolled.
 
-The issuer stays `https://login.lefthanddev.com/auth/v1`, so no app client changes.
+## Verified
 
-Correction to the earlier plan: a page on `lefthanddev.com` cannot use a passkey whose RP ID is `login.lefthanddev.com`, because a WebAuthn RP ID must be the page's own host or a parent domain of it. So the branded pages must be served from `login.lefthanddev.com` itself, not from `lefthanddev.com`. The Worker route moves to (or is added on) `login.lefthanddev.com`, serves the branded screens, and proxies the allow-listed Rauthy calls. Rauthy's raw UI is blocked for browsers there.
+Against throwaway Rauthy 0.37.2 instances in a real browser, with a local router that mimics the Traefik rules above:
+- password sign-in, wrong password message, password plus passkey second factor;
+- account page: name edit, password change (and the wrong-current-password message), passkey add and remove (passkey-confirmed once one exists), sign out;
+- app-initiated sign-out page;
+- a standard app OIDC flow (PKCE S256, `openid email`, `prompt=login`) ending in a valid ID token with correct state, nonce and issuer, with no Rauthy screen shown;
+- Rauthy admin sign-in through the branded page, landing on the admin dashboard;
+- raw Rauthy account and root pages redirecting to `/account`.
 
-To honour the original "passkeys bind to lefthanddev.com" intent without moving the issuer, set Rauthy `RP_ID=lefthanddev.com` (parent domain) with `RP_ORIGIN=https://login.lefthanddev.com`. That lets passkeys work from any `*.lefthanddev.com` host later. Tested locally with a fake registrable domain: `RP_ID=lhd.test`, `RP_ORIGIN=https://login.lhd.test:18443`, a software passkey enrolled and then completed the second-factor sign-in (`register/finish` 201, `webauthn_finish` 202). A first attempt with `RP_ID=localhost` failed only because `localhost` has no registrable parent domain. Still to confirm on the real host: that `lefthanddev.com` as `RP_ID` behaves the same, and that Rauthy's production `RP_ID`/`RP_ORIGIN` are set before anyone enrolls.
+The Worker unit tests run in Node (`node --test signin.test.mjs signup.test.mjs`). They also assert that the Worker makes no network call while serving these pages.
 
-Not covered by the prototype: Cloudflare Worker streaming behaviour, TOTP, reset completion, account settings.
+## Not verified
+
+- A real hardware passkey (a software authenticator was used).
+- Cloudflare's actual runtime (tests ran in Node).
+- A browser that sends no `Accept: text/html` on page visits would reach Rauthy's own sign-in page instead of the branded one. Every current browser sends it.
+- TOTP, and any Rauthy social-login providers.
+
+## Decisions
+
+1. Issuer stays `login.lefthanddev.com`; no app client changes.
+2. Passkeys bind to `login.lefthanddev.com` (production `rp_id` as it stands).
+3. Rauthy's own browser pages are blocked except admin.
+4. rāSHio moves first, then bookSHelf, officecraft, D.A.D. and verSHion, one at a time.
 
 ## Risks
 
-- Cookie rewriting through a proxy can silently break CSRF and session checks.
-- Rauthy upgrades can change these unversioned UI endpoints. Pin the version and keep a contract test.
-- Leaving Rauthy's own pages reachable undermines "never redirected". Needs an explicit block rule.
+- Rauthy upgrades can change its unversioned UI endpoints and the CSRF template. Pin the version and keep the browser test.
+- The Traefik file is Pangolin's control plane. A bad edit once took it down for days. Back up, validate the YAML, then confirm Pangolin and the login host still answer.

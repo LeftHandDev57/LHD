@@ -2,20 +2,7 @@ import { page } from './views.js';
 
 // Branded account page: profile, password, passkeys and sign out. It runs on the login origin
 // and uses the session cookie the branded sign-in already established, so there is no token
-// exchange. Every call goes through the same-origin relay in signin.js.
-
-export const accountRoutes = [
-  ['GET', /^\/auth\/v1\/oidc\/sessioninfo(\/xsrf)?$/],
-  ['GET', /^\/auth\/v1\/password_policy$/],
-  ['GET', /^\/auth\/v1\/users\/[A-Za-z0-9]{16,32}$/],
-  ['GET', /^\/auth\/v1\/users\/[A-Za-z0-9]{16,32}\/webauthn$/],
-  ['PUT', /^\/auth\/v1\/users\/[A-Za-z0-9]{16,32}\/self$/],
-  ['POST', /^\/auth\/v1\/users\/[A-Za-z0-9]{16,32}\/mfa_token$/],
-  ['POST', /^\/auth\/v1\/users\/[A-Za-z0-9]{16,32}\/webauthn\/register\/(start|finish)$/],
-  ['DELETE', /^\/auth\/v1\/users\/[A-Za-z0-9]{16,32}\/webauthn\/delete\/[A-Za-z0-9%_.-]{1,96}$/],
-  ['POST', /^\/auth\/v1\/oidc\/logout$/],
-];
-
+// exchange. Every call goes from the browser straight to Rauthy on the same origin.
 
 export const accountScript = `
 const $ = selector => document.querySelector(selector);
