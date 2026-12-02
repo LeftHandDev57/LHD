@@ -2,7 +2,7 @@
 
 Goal: one branded LeftHandDev sign-in for every app. Users never see a Rauthy screen. Rauthy (0.37.2) stays the identity provider, the issuer stays `https://login.lefthanddev.com/auth/v1`, and apps keep their OIDC clients unchanged.
 
-Off unless the Worker has `LHD_BRANDED_LOGIN=1` and Traefik has the two routers below. Removing the routers restores Rauthy's own screens.
+Off unless the Worker has `LHD_BRANDED_LOGIN=1` and Traefik has the routers below. Removing the routers restores Rauthy's own screens.
 
 ## How it works
 
@@ -11,7 +11,7 @@ browser ── GET page (Accept: text/html) ──> Traefik ──> Worker (left
 browser ── fetch/POST/script ─────────────> Traefik ──> Rauthy                                           real API
 ```
 
-- Traefik sends only page visits and four static files to the Worker, using the same pattern already used for `/signup/setup`: forwarded to `https://lefthanddev.com` with the `/signup/_activation` prefix added and the Host header not passed.
+- Traefik sends only page visits, five static files and the page font to the Worker, using the same pattern already used for `/signup/setup`: forwarded to `https://lefthanddev.com` with the `/signup/_activation` prefix added and the Host header not passed.
 - Everything else, including every call the pages make, goes straight from the user's browser to Rauthy. Rauthy therefore sees the real client address (it validates session IPs and trusts only Traefik for `X-Forwarded-For`), and the Worker never handles a password, a session cookie or a token.
 - A page visit to `/auth/v1/oidc/authorize` gets the branded sign-in. Its script then fetches the same address as a script (`Accept: */*`), which Traefik leaves to Rauthy. That sets Rauthy's session cookies and hands back its CSRF token, then the page runs the normal sign-in calls: `/pow`, `/oidc/authorize`, and for a passkey second factor `/users/webauthn_start` and `/users/webauthn_finish`.
 - Sign-in with `state=account` (the branded account page) ends at `/account`; any app's flow ends at its own callback.
@@ -23,7 +23,7 @@ Code (all in `signup/`): `signin.js` (sign-in, sign-out, redirects), `account.js
 
 ## Traefik rules to add
 
-Edit `/opt/pangolin/config/traefik/dynamic_config.yml` carefully: it holds Pangolin's own routers, so back it up first and add to it, never replace it. Insert these two routers under `http.routers`; the existing middleware `lhd-first-party-upstream-path` and service `lhd-first-party-canary` are reused.
+Edit `/opt/pangolin/config/traefik/dynamic_config.yml` carefully: it holds Pangolin's own routers, so back it up first and add to it, never replace it. Insert these routers under `http.routers`; the existing middleware `lhd-first-party-upstream-path` and service `lhd-first-party-canary` are reused.
 
 ```yaml
     lhd-branded-login-files:
@@ -44,6 +44,19 @@ Edit `/opt/pangolin/config/traefik/dynamic_config.yml` carefully: it holds Pango
       middlewares:
       - lhd-first-party-upstream-path
       priority: 406
+      tls:
+        certResolver: letsencrypt
+```
+
+One more router serves the page font. The stylesheet asks for `/fonts/bricolage-latin.woff2`, which exists on `lefthanddev.com` but not on the login host (Rauthy redirects it), so without this the pages fall back to a system font. It uses the same service with no prefix middleware, so the path reaches the site unchanged:
+
+```yaml
+    lhd-branded-login-font:
+      rule: Host(`login.lefthanddev.com`) && Method(`GET`) && Path(`/fonts/bricolage-latin.woff2`)
+      entryPoints:
+      - websecure
+      service: lhd-first-party-canary
+      priority: 405
       tls:
         certResolver: letsencrypt
 ```
