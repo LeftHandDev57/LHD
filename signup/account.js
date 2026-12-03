@@ -228,7 +228,7 @@ export function accountView() {
 <button>Change password</button></form>
 <p id="password-status" role="status"></p>
 <h2>Passkeys</h2>
-<p>A passkey adds a second check when you sign in.</p>
+<p>A passkey lets you sign in without typing a password. Once you have one, signing in with your password asks for it too.</p>
 <div id="password-confirm">
 <p>To add your first passkey, confirm your password.</p>
 <label for="confirm-password">Your password</label>

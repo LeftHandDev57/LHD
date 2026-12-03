@@ -2,7 +2,7 @@
 
 Goal: one branded LeftHandDev sign-in for every app. Users never see a Rauthy screen. Rauthy (0.37.2) stays the identity provider, the issuer stays `https://login.lefthanddev.com/auth/v1`, and apps keep their OIDC clients unchanged.
 
-Off unless the Worker has `LHD_BRANDED_LOGIN=1` and Traefik has the routers below. Removing the routers restores Rauthy's own screens.
+Off unless the Worker has `LHD_BRANDED_LOGIN=1` and the proxy in front of Rauthy has the routing rules described below. Removing the rules restores Rauthy's own screens.
 
 ## How it works
 
@@ -11,59 +11,34 @@ browser ── GET page (Accept: text/html) ──> Traefik ──> Worker (left
 browser ── fetch/POST/script ─────────────> Traefik ──> Rauthy                                           real API
 ```
 
-- Traefik sends only page visits, five static files and the page font to the Worker, using the same pattern already used for `/signup/setup`: forwarded to `https://lefthanddev.com` with the `/signup/_activation` prefix added and the Host header not passed.
-- Everything else, including every call the pages make, goes straight from the user's browser to Rauthy. Rauthy therefore sees the real client address (it validates session IPs and trusts only Traefik for `X-Forwarded-For`), and the Worker never handles a password, a session cookie or a token.
-- A page visit to `/auth/v1/oidc/authorize` gets the branded sign-in. Its script then fetches the same address as a script (`Accept: */*`), which Traefik leaves to Rauthy. That sets Rauthy's session cookies and hands back its CSRF token, then the page runs the normal sign-in calls: `/pow`, `/oidc/authorize`, and for a passkey second factor `/users/webauthn_start` and `/users/webauthn_finish`.
+- The proxy sends only page visits, five static files and the page font to the Worker, using the same pattern already used for `/signup/setup`: forwarded to `https://lefthanddev.com` with the `/signup/_activation` prefix added and the Host header not passed.
+- Everything else, including every call the pages make, goes straight from the user's browser to Rauthy. Rauthy therefore sees the real client address (it validates session IPs and trusts only the proxy for `X-Forwarded-For`), and the Worker never handles a password, a session cookie or a token.
+- A page visit to `/auth/v1/oidc/authorize` gets the branded sign-in. Its script then fetches the same address as a script (`Accept: */*`), which the proxy leaves to Rauthy. That sets Rauthy's session cookies and hands back its CSRF token, then the page runs the normal sign-in calls: `/pow`, `/oidc/authorize`, and for a passkey `/users/webauthn_start` and `/users/webauthn_finish`.
+- The sign-in page takes an email and an optional password, and also has a "Sign in with a passkey" button:
+  - An email with no password gets a passkey prompt if the account has a passkey, and a request for the password if it does not.
+  - A password sign-in on an account that has a passkey still asks for the passkey afterwards.
+  - The button asks Rauthy for any passkey saved for the site, with no email typed (a password manager, a phone or a security key answers), then finishes the sign-in with the token Rauthy returns. This only works for passkeys saved as discoverable. The account page has a checkbox for that, on by default.
+  - An account that uses an authenticator code gets a message; that flow does not exist yet.
 - Sign-in with `state=account` (the branded account page) ends at `/account`; any app's flow ends at its own callback.
 - Raw Rauthy browser pages (`/auth/v1`, `/auth/v1/account`) redirect to `/account`. Admin pages, assets, the callback, `.well-known` and the emailed reset links are untouched.
 - Sign-out: the confirmation page posts Rauthy's logout with its CSRF header and stops at the redirect reply, then shows the branded signed-out page. Rauthy's own page behaves the same way. The Worker never follows a redirect target it did not choose.
-- Password reset: emailed reset links already go to the branded `/signup/setup` page through existing Traefik rules. That flow is unchanged.
+- Password reset: emailed reset links already go to the branded `/signup/setup` page through existing proxy rules. That flow is unchanged.
 
 Code (all in `signup/`): `signin.js` (sign-in, sign-out, redirects), `account.js` (account page: name, password, passkeys, sign out), tests in `signin.test.mjs`.
 
-## Traefik rules to add
+## Routing
 
-Edit `/opt/pangolin/config/traefik/dynamic_config.yml` carefully: it holds Pangolin's own routers, so back it up first and add to it, never replace it. Insert these routers under `http.routers`; the existing middleware `lhd-first-party-upstream-path` and service `lhd-first-party-canary` are reused.
+The proxy needs three rules, all for `GET` requests on the login host:
 
-```yaml
-    lhd-branded-login-files:
-      rule: Host(`login.lefthanddev.com`) && Method(`GET`) && (Path(`/signin/app.js`) || Path(`/signin/logout.js`) || Path(`/signin/signed-out`) || Path(`/account`) || Path(`/account/app.js`))
-      entryPoints:
-      - websecure
-      service: lhd-first-party-canary
-      middlewares:
-      - lhd-first-party-upstream-path
-      priority: 405
-      tls:
-        certResolver: letsencrypt
-    lhd-branded-login-pages:
-      rule: Host(`login.lefthanddev.com`) && Method(`GET`) && HeaderRegexp(`Accept`, `text/html`) && (Path(`/auth/v1/oidc/authorize`) || Path(`/auth/v1/oidc/logout`) || Path(`/auth/v1`) || Path(`/auth/v1/`) || Path(`/auth/v1/account`))
-      entryPoints:
-      - websecure
-      service: lhd-first-party-canary
-      middlewares:
-      - lhd-first-party-upstream-path
-      priority: 406
-      tls:
-        certResolver: letsencrypt
-```
+1. The five static files (`/signin/app.js`, `/signin/logout.js`, `/signin/signed-out`, `/account`, `/account/app.js`) go to the Worker.
+2. Page visits (`Accept: text/html`) to the authorize, logout, `/auth/v1` and raw account addresses go to the Worker. Script requests to the same addresses must reach Rauthy, so the rule matches on the `Accept` header.
+3. The page font, `/fonts/bricolage-latin.woff2`, goes to the Worker with no prefix added. It exists on `lefthanddev.com` but not on the login host, so without this rule the pages fall back to a system font.
 
-One more router serves the page font. The stylesheet asks for `/fonts/bricolage-latin.woff2`, which exists on `lefthanddev.com` but not on the login host (Rauthy redirects it), so without this the pages fall back to a system font. It uses the same service with no prefix middleware, so the path reaches the site unchanged:
+Rules 1 and 2 use the prefix pattern described above. The exact configuration is kept privately with the server's other settings.
 
-```yaml
-    lhd-branded-login-font:
-      rule: Host(`login.lefthanddev.com`) && Method(`GET`) && Path(`/fonts/bricolage-latin.woff2`)
-      entryPoints:
-      - websecure
-      service: lhd-first-party-canary
-      priority: 405
-      tls:
-        certResolver: letsencrypt
-```
+Worker: set `LHD_BRANDED_LOGIN = "1"` in `wrangler.toml` and deploy. Deploying first is harmless because nothing routes to those pages until the proxy rules exist.
 
-Worker: set `LHD_BRANDED_LOGIN = "1"` in `wrangler.toml` and deploy. Deploying first is harmless because nothing routes to those pages until the Traefik routers exist.
-
-Rollback: restore the backed-up `dynamic_config.yml` (Traefik reloads it) or set `LHD_BRANDED_LOGIN=0`.
+Rollback: remove the proxy rules or set `LHD_BRANDED_LOGIN=0`.
 
 ## Production Rauthy settings (read-only check, 2026-12-02)
 
@@ -71,22 +46,25 @@ Rollback: restore the backed-up `dynamic_config.yml` (Traefik reloads it) or set
 
 ## Verified
 
-Against throwaway Rauthy 0.37.2 instances in a real browser, with a local router that mimics the Traefik rules above:
+Against throwaway Rauthy 0.37.2 instances in a real browser, with a local router that mimics the proxy rules above:
 - password sign-in, wrong password message, password plus passkey second factor;
+- passkey-only sign-in with no email, adding a discoverable passkey, and an email with no password;
 - account page: name edit, password change (and the wrong-current-password message), passkey add and remove (passkey-confirmed once one exists), sign out;
 - app-initiated sign-out page;
 - a standard app OIDC flow (PKCE S256, `openid email`, `prompt=login`) ending in a valid ID token with correct state, nonce and issuer, with no Rauthy screen shown;
 - Rauthy admin sign-in through the branded page, landing on the admin dashboard;
 - raw Rauthy account and root pages redirecting to `/account`.
 
+On the live site, by the owner (2026-12-02 and 2026-12-03): real sign-ins to rāSHio and officecraft, and a passkey sign-in with Bitwarden in Firefox.
+
 The Worker unit tests run in Node (`node --test signin.test.mjs signup.test.mjs`). They also assert that the Worker makes no network call while serving these pages.
 
 ## Not verified
 
-- A real hardware passkey (a software authenticator was used).
+- A real hardware passkey (a software authenticator was used in the lab).
 - Cloudflare's actual runtime (tests ran in Node).
 - A browser that sends no `Accept: text/html` on page visits would reach Rauthy's own sign-in page instead of the branded one. Every current browser sends it.
-- TOTP, and any Rauthy social-login providers.
+- Authenticator-code (TOTP) sign-in, which has no flow yet, and any Rauthy social-login providers.
 
 ## Decisions
 
@@ -98,4 +76,4 @@ The Worker unit tests run in Node (`node --test signin.test.mjs signup.test.mjs`
 ## Risks
 
 - Rauthy upgrades can change its unversioned UI endpoints and the CSRF template. Pin the version and keep the browser test.
-- The Traefik file is Pangolin's control plane. A bad edit once took it down for days. Back up, validate the YAML, then confirm Pangolin and the login host still answer.
+- The proxy configuration is shared with other services. Back it up before every edit, add to it rather than replacing it, validate it, then confirm the other services and the login host still answer.
