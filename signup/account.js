@@ -170,7 +170,7 @@ $('#add-passkey').addEventListener('submit', async event => {
   const name = $('#passkey-name').value.trim();
   try {
     const token = await moderationToken();
-    const start = await call('POST', '/users/' + userId + '/webauthn/register/start', {passkey_name: name, mfa_mod_token_id: token, allow_rk: false});
+    const start = await call('POST', '/users/' + userId + '/webauthn/register/start', {passkey_name: name, mfa_mod_token_id: token, allow_rk: $('#passkey-discoverable').checked});
     if (!start.ok) throw new Error(await message(start, 'That passkey couldn’t be added.'));
     const options = (await start.json()).publicKey;
     const credential = await navigator.credentials.create({publicKey: {
@@ -239,6 +239,8 @@ export function accountView() {
 <form id="add-passkey">
 <label for="passkey-name">Passkey name</label>
 <input id="passkey-name" required maxlength="40" pattern="[A-Za-z0-9 _.\\-]{1,40}" placeholder="Laptop">
+<label class="check" for="passkey-discoverable"><input id="passkey-discoverable" type="checkbox" checked>
+<span>Let this passkey sign me in on its own, with no email or password. A security key keeps a limited number of these.</span></label>
 <button>Add a passkey</button></form>
 <p id="passkey-status" role="status"></p>
 <h2>Sign out</h2>

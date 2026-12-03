@@ -15,6 +15,8 @@ p:last-child,form:last-child{margin-bottom:0}
 a{color:var(--accent);text-underline-offset:4px}
 label{display:block;font-weight:700;margin-block:1.15rem .35rem}
 input{color:var(--ink);background:var(--paper);border:1px solid var(--soft);border-radius:3px;padding:.6rem .65rem;width:100%;min-width:0;font:inherit}
+label.check{display:flex;align-items:flex-start;gap:.55rem;font-weight:400}
+input[type=checkbox]{width:auto;margin-top:.3rem;accent-color:var(--accent)}
 .address{display:flex;gap:.45rem;align-items:center}
 .address span,small{color:var(--soft)}
 small{display:block;margin-top:.35rem}

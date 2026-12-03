@@ -23,6 +23,7 @@ const script = `
 const form = document.querySelector('#signin');
 const status = document.querySelector('#signin-status');
 const button = form.querySelector('button');
+const passkeyButton = document.querySelector('#passkey');
 const encoder = new TextEncoder();
 const query = new URLSearchParams(location.search);
 const base = {
@@ -82,8 +83,11 @@ function proceed(location) {
   window.location.assign(target.href);
 }
 
-async function passkey(code) {
-  const begin = await json('/auth/v1/users/webauthn_start', {purpose: {Login: code}});
+// purpose is {Login: code} after an email (and password) was accepted, or 'Discover' to let the
+// person pick any passkey they have for this site, with no email typed (a password manager such as
+// Bitwarden, the phone or a security key answers).
+async function passkey(purpose) {
+  const begin = await json('/auth/v1/users/webauthn_start', {purpose});
   if (!begin.ok) throw failed;
   const {code: challengeCode, rcr} = await begin.json();
   const options = rcr.publicKey;
@@ -105,34 +109,71 @@ async function passkey(code) {
     type: credential.type,
   }});
   if (finish.status !== 202) throw failed;
-  proceed(finish.headers.get('location') || (await finish.json()).loc);
+  const answer = await finish.json().catch(() => ({}));
+  const to = finish.headers.get('location') || answer.loc;
+  if (to) return proceed(to);
+  // A passkey that was found without an email comes back as a token to finish the sign-in with.
+  if (answer.resident_key_token) {
+    const result = await authorize({resident_key_token: answer.resident_key_token});
+    if (result.status === 202) return proceed(result.headers.get('location'));
+  }
+  throw failed;
+}
+
+async function authorize(extra) {
+  const challenge = await fetch('/auth/v1/pow', {method: 'POST', credentials: 'same-origin'});
+  if (!challenge.ok) throw failed;
+  const pow = await solve(await challenge.text());
+  return json('/auth/v1/oidc/authorize', {...base, pow, ...extra});
 }
 
 const ready = (async () => {
   if (!base.client_id || !base.redirect_uri) throw failed;
   await start();
-})().then(() => { button.disabled = false; status.textContent = ''; }, () => {
+})().then(() => { button.disabled = false; passkeyButton.disabled = false; status.textContent = ''; }, () => {
   status.textContent = 'This app can’t sign you in right now. Go back to the app and try again.';
   throw failed;
 });
 ready.catch(() => {});
 
+const busy = (on, message = '') => {
+  button.disabled = on;
+  passkeyButton.disabled = on;
+  status.textContent = message;
+};
+
+// The email, and the password if one was typed. With no password Rauthy answers with a passkey
+// request for an account that has one, and asks for a password for one that does not.
 form.addEventListener('submit', async event => {
   event.preventDefault();
-  button.disabled = true;
-  status.textContent = 'Signing in…';
+  const email = form.elements.email.value.trim();
+  const password = form.elements.password.value;
+  busy(true, 'Signing in…');
   try {
     await ready;
-    const challenge = await fetch('/auth/v1/pow', {method: 'POST', credentials: 'same-origin'});
-    if (!challenge.ok) throw failed;
-    const pow = await solve(await challenge.text());
-    const result = await json('/auth/v1/oidc/authorize', {
-      ...base, pow, email: form.elements.email.value.trim(), password: form.elements.password.value,
-    });
+    const result = await authorize({email, ...(password ? {password} : {})});
     if (result.status === 202) return proceed(result.headers.get('location'));
     if (result.status === 200) {
+      const answer = await result.json();
+      if (answer.active_otps) {
+        busy(false, 'This account asks for an authenticator code, which this page can’t take yet.');
+        return;
+      }
       status.textContent = 'Confirm with your passkey…';
-      return await passkey((await result.json()).code);
+      return await passkey({Login: answer.code});
+    }
+    if (result.status === 401 && !password) {
+      busy(false, 'Enter your password, or use a passkey.');
+      form.elements.password.focus();
+      return;
+    }
+    if (result.status === 429) {
+      busy(false, 'Too many tries. Wait a moment, then try again.');
+      return;
+    }
+    if (result.status === 406) {
+      busy(false, 'This app needs a passkey. Choose Sign in with a passkey.');
+      return;
     }
     throw failed;
   } catch {
@@ -140,10 +181,23 @@ form.addEventListener('submit', async event => {
       status.textContent = 'This app can’t sign you in right now. Go back to the app and try again.';
       return;
     }
-    status.textContent = 'That email or password didn’t work. Check them and try again.';
+    const message = password
+      ? 'That email or password didn’t work. Check them and try again.'
+      : 'That passkey didn’t work. Try again, or enter your password.';
     form.elements.password.value = '';
     form.elements.password.focus();
-    button.disabled = false;
+    busy(false, message);
+  }
+});
+
+passkeyButton.addEventListener('click', async () => {
+  busy(true, 'Choose your passkey…');
+  try {
+    await ready;
+    await passkey('Discover');
+  } catch {
+    busy(false, csrf ? 'We couldn’t sign you in with a passkey. Try again, or use your email and password.'
+      : 'This app can’t sign you in right now. Go back to the app and try again.');
   }
 });
 `;
@@ -162,8 +216,10 @@ const view = () => withConnect(page('Sign in', `
 <label for="email">Email address</label>
 <input id="email" name="email" type="email" autocomplete="username webauthn" maxlength="254" required autofocus>
 <label for="password">Password</label>
-<input id="password" name="password" type="password" autocomplete="current-password" maxlength="256" required>
+<input id="password" name="password" type="password" autocomplete="current-password" maxlength="256" aria-describedby="password-hint">
+<small id="password-hint">Using a passkey? Leave this empty and press Sign in.</small>
 <button disabled>Sign in</button></form>
+<p><button id="passkey" type="button" class="quiet" disabled>Sign in with a passkey</button></p>
 <p id="signin-status" role="status" aria-live="polite"></p>
 <p><a href="/signup/forgot">Forgot password?</a></p>
 <noscript>Enable JavaScript to sign in.</noscript>
