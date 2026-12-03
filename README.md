@@ -54,7 +54,7 @@ connected to Git, so **pushing to `main` does not publish it**. Deploy the commi
 
 ```sh
 dir=$(mktemp -d)
-git archive HEAD ':(exclude)README.md' ':(exclude).gitignore' ':(exclude)signup' ':(exclude)ops' | tar -x -C "$dir"
+git archive HEAD ':(exclude)README.md' ':(exclude).gitignore' ':(exclude)signup' ':(exclude)ops' ':(exclude)docs' | tar -x -C "$dir"
 npx wrangler pages deploy "$dir" --project-name lefthanddev --branch main
 ```
 
