@@ -187,5 +187,23 @@ maps identities by the `sub` claim, and uses verified email for the initial
 display name. The issuer is reachable on the NAS through the reverse SSH
 forward to `https://localhost:18445`. The standard drive sign-in and welcome
 screen are separate routes so the welcome page can link into the normal OIDC
-flow. Migrating existing production OpenCloud users and shares requires a
-separate account-mapping test.
+flow.
+
+### Existing drive accounts
+
+The staging migration maps LHD Auth's `sub` to the OpenCloud username.
+For an existing OpenCloud user, use an authenticated Graph administrator to
+update `onPremisesSamAccountName` with `PATCH /graph/v1.0/users/{id}`. Use the
+original OpenCloud UUID in the path and the verified LHD subject as the new
+username. Confirm both identities belong to the same person and that the new
+username is unused before changing the mapping. Back up the existing provider
+configuration and record each original username against its OpenCloud UUID.
+
+In the staging rehearsal the same UUID, personal drive, file bytes, group and
+role assignments, and share ID survived. The existing Viewer could read the
+shared file and was denied an overwrite. A fresh LHD Auth session opened the
+original drive. Staging's automatic provisioning updates the display name
+from the email claim on sign-in. Decide whether to keep that behavior before
+cutover. To reverse the mapping, patch the same user UUID with its
+original username and restore the previous provider configuration if it was
+changed. Production requires its own account mapping and backups before cutover.
