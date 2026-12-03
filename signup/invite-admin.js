@@ -2,6 +2,7 @@ import { hex, readForm } from './request.js';
 import { page } from './views.js';
 
 const path = '/signup/admin';
+const accountPath = '/signup/sign-in';
 const cookieName = '__Host-lhd-invite-admin';
 const signupEmailPattern = /^[a-z0-9_!#$%&'*+/=?^`{|}~-]+(?:\.[a-z0-9_!#$%&'*+/=?^`{|}~-]+)*@(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i;
 export function validSignupEmail(email) {
@@ -72,15 +73,26 @@ async function sendInvite(env, email) {
 }
 
 export async function handleInviteAdmin(request, env, url) {
-  if (url.origin !== env.SITE_ORIGIN || ![path, path + '/login', path + '/callback'].includes(url.pathname)) return null;
-  if (!env.LHD_INVITE_ADMIN_SUB || !env.LHD_INVITE_OIDC_CLIENT || !env.LHD_INVITE_SESSION_KEY || env.LHD_INVITE_SESSION_KEY.length < 32) {
+  if (url.origin !== env.SITE_ORIGIN) return null;
+  const fromHome = request.method === 'GET' && url.pathname === accountPath && url.searchParams.get('from') === 'home';
+  const status = url.pathname === path + '/status';
+  if (!fromHome && !status && ![path, path + '/login', path + '/callback'].includes(url.pathname)) return null;
+  const configured = env.LHD_INVITE_ADMIN_SUB && env.LHD_INVITE_OIDC_CLIENT && env.LHD_INVITE_SESSION_KEY?.length >= 32;
+  if (status) {
+    if (request.method !== 'GET') return new Response(null, { status: 405, headers: { Allow: 'GET' } });
+    const current = configured ? await session(request, env) : null;
+    const expiresAt = current && current.sub === env.LHD_INVITE_ADMIN_SUB ? current.exp : null;
+    return Response.json({ expiresAt }, { headers: { 'Cache-Control': 'private, no-store' } });
+  }
+  if (!configured) {
+    if (fromHome) return null;
     return new Response('Not found', { status: 404 });
   }
   let stage = 'session';
   try {
     const current = await session(request, env);
     const callback = env.SITE_ORIGIN + path + '/callback';
-    if (request.method === 'GET' && url.pathname === path + '/login') {
+    if (fromHome || (request.method === 'GET' && url.pathname === path + '/login')) {
       const verifier = random();
       const state = random();
       const challenge = base64(new Uint8Array(await crypto.subtle.digest('SHA-256', encoder.encode(verifier))));
@@ -89,7 +101,7 @@ export async function handleInviteAdmin(request, env, url) {
         redirect_uri: callback, state, code_challenge: challenge, code_challenge_method: 'S256',
       });
       const issuer = env.SETUP_ORIGIN ? env.SETUP_ORIGIN + '/auth/v1' : env.RAUTHY_URL;
-      return redirect(issuer + '/oidc/authorize?' + query, await seal(env, { state, verifier, exp: Date.now() + 600000 }), 600);
+      return redirect(issuer + '/oidc/authorize?' + query, await seal(env, { state, verifier, fromHome, exp: Date.now() + 600000 }), 600);
     }
     if (request.method === 'GET' && url.pathname === path + '/callback') {
       const code = url.searchParams.get('code');
@@ -106,8 +118,11 @@ export async function handleInviteAdmin(request, env, url) {
       const info = await fetch(env.RAUTHY_URL + '/oidc/userinfo', {
         headers: { Authorization: 'Bearer ' + accessToken }, redirect: 'manual', signal: AbortSignal.timeout(8000),
       });
-      if (!info.ok || (await info.json()).sub !== env.LHD_INVITE_ADMIN_SUB) return denied();
-      return redirect(path, await seal(env, { sub: env.LHD_INVITE_ADMIN_SUB, exp: Date.now() + 1800000 }), 1800);
+      if (!info.ok) return denied();
+      if ((await info.json()).sub !== env.LHD_INVITE_ADMIN_SUB) {
+        return current.fromHome ? redirect(accountPath, '', 0) : denied();
+      }
+      return redirect(current.fromHome ? '/' : path, await seal(env, { sub: env.LHD_INVITE_ADMIN_SUB, exp: Date.now() + 1800000 }), 1800);
     }
     if (url.pathname !== path) return denied();
     const authorized = current?.sub === env.LHD_INVITE_ADMIN_SUB;

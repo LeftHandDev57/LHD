@@ -421,3 +421,40 @@ test('only the authorized LeftHandDev subject can email an invitation', async t 
   assert.equal((await app.post('/signup/verify', { code: app.code() })).status, 200);
   assert.equal(app.accounts.size, 1);
 });
+
+test('homepage sign-in gives the Admin shortcut only to the invitation owner', async t => {
+  const app = environment(t, {
+    LHD_INVITE_ADMIN_SUB: 'owner-sub', LHD_INVITE_OIDC_CLIENT: 'invite-admin',
+    LHD_INVITE_SESSION_KEY: 'test-key-longer-than-thirty-two-bytes',
+  });
+  const getStatus = (cookie = '') => worker.fetch(new Request(origin + '/signup/admin/status', {
+    headers: { Cookie: cookie },
+  }), app.env);
+  const finishHomeSignIn = async code => {
+    const start = await app.get('/signup/sign-in?from=home');
+    const auth = new URL(start.headers.get('Location'));
+    const cookie = start.headers.get('Set-Cookie').split(';', 1)[0];
+    assert.equal(auth.pathname, '/auth/v1/oidc/authorize');
+    assert.deepEqual(await (await getStatus(cookie)).json(), { expiresAt: null });
+    return worker.fetch(new Request(origin + '/signup/admin/callback?' + new URLSearchParams({
+      code, state: auth.searchParams.get('state'),
+    }), { headers: { Cookie: cookie } }), app.env);
+  };
+
+  assert.deepEqual(await (await getStatus()).json(), { expiresAt: null });
+  const other = await finishHomeSignIn('other');
+  assert.equal(other.status, 303);
+  assert.equal(other.headers.get('Location'), '/signup/sign-in');
+  assert.match(other.headers.get('Set-Cookie'), /Max-Age=0/);
+  assert.equal((await app.get('/signup/sign-in')).headers.get('Location'), 'https://login.example/auth/v1/account');
+
+  const owner = await finishHomeSignIn('owner');
+  assert.equal(owner.headers.get('Location'), '/');
+  const cookie = owner.headers.get('Set-Cookie').split(';', 1)[0];
+  const status = await getStatus(cookie);
+  assert.equal(status.headers.get('Cache-Control'), 'private, no-store');
+  assert.ok((await status.json()).expiresAt > Date.now());
+  assert.deepEqual(await (await getStatus(cookie.replace('=', '=invalid'))).json(), { expiresAt: null });
+  const invitePage = await worker.fetch(new Request(origin + '/signup/admin', { headers: { Cookie: cookie } }), app.env);
+  assert.match(await invitePage.text(), /Send a signup invitation/);
+});
