@@ -1,4 +1,9 @@
 const products = {
+  rashio: {
+    name: 'rāSHio',
+    production: 'https://rashio.app',
+    staging: 'http://localhost:8789',
+  },
   officecraft: {
     name: 'OfficeCraft',
     production: 'https://officecraft.lefthanddev.com',
@@ -14,6 +19,7 @@ const products = {
 export function destination(source, returnPath) {
   if (source === 'lefthandcloud') return { source, path: '/files/spaces/personal' };
   if (!Object.hasOwn(products, source)) return { source: '', path: '/' };
+  if (source === 'rashio') return { source, path: '/signin.html' };
   if (source === 'officecraft') return { source, path: '/account' };
   return { source, path: localPath(returnPath) };
 }

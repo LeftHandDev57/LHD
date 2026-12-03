@@ -57,6 +57,12 @@ export function escapeHtml(value) {
   ));
 }
 
+export function rashioSignupAlternative(source, env = {}) {
+  if (source !== 'rashio') return '';
+  const origin = env.SIGNUP_LOOPBACK === '1' ? 'http://localhost:8789' : 'https://rashio.app';
+  return `<p><a href="${origin}/register.html">Create a rāSHio account with a regular email and password instead</a></p>`;
+}
+
 export function signupPage(error = '', options = null) {
   if (options) {
     const { source, path, kind, pilot } = options;
@@ -76,7 +82,8 @@ ${kind === 'branded' ? `<label for="name">Choose your address</label>
 <div class="address"><input id="name" name="name" autocomplete="username" spellcheck="false" autocapitalize="none" required minlength="3" maxlength="30" aria-describedby="address-domain"><span id="address-domain">@lefthanddev.com</span></div>` : ''}
 <label for="email">${kind === 'personal' ? 'Email address' : 'Recovery email'}</label>
 <input id="email" name="email" type="email" autocomplete="email" required maxlength="254">
-<button>Send verification email</button></form>`, error ? 400 : 200, true);
+<button>Send verification email</button></form>
+${rashioSignupAlternative(source, options)}`, error ? 400 : 200, true);
   }
   return page('Create a LeftHandDev account', `
 <p>Use one account to sign in to LeftHandDev apps. Your new address forwards setup and recovery email to an inbox you already use.</p>

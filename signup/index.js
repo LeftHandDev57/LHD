@@ -6,15 +6,15 @@ import { destination } from './destination.js';
 import { hex, readForm, sha256 } from './request.js';
 import { handleSetup } from './setup.js';
 import { AddressUnavailable, assertRauthyAddressAvailable, createRauthyAccount, ensureAlias } from './provision.js';
-import { escapeHtml, page, signupPage, style, verificationPage, verifyScript } from './views.js';
+import { escapeHtml, page, rashioSignupAlternative, signupPage, style, verificationPage, verifyScript } from './views.js';
 
 const reserved = new Set('abuse account accounts admin administrator auth billing contact help hostmaster info lefthanddev lhd-signup-service login mail no-reply noreply postmaster root security signup support webmaster www'.split(' '));
 const namePattern = /^[a-z0-9]+(?:[.-][a-z0-9]+)*$/;
 const lifetime = 30 * 60 * 1000;
 const leaseDuration = 90 * 1000;
 const generic = 'We couldn’t finish that request. Try again in a moment.';
-const signupPaused = (status = 200) => page('Public signup is paused',
-  '<p>Already have a LeftHandDev account? You can still sign in.</p>', status, true);
+const signupPaused = (status = 200, source = '', env = {}) => page('Public signup is paused',
+  '<p>Already have a LeftHandDev account? You can still sign in.</p>' + rashioSignupAlternative(source, env), status, true);
 const inviteRequired = () => page('Invitation required',
   '<p>Use the email address that received your LeftHandDev invitation.</p><p><a href="/signup">Back to signup</a></p>', 403, true);
 const inviteInbox = () => page('Check your inbox',
@@ -35,7 +35,7 @@ const unavailable = () => page('Address unavailable', '<p>Choose another LeftHan
 function signupOptions(env, fields) {
   if (env.FIRST_PARTY_SIGNUP !== '1' ||
       (env.FIRST_PARTY_CANARY_EMAIL && fields.get('pilot') !== '1')) return null;
-  return { ...destination(fields.get('source'), fields.get('return')), pilot: Boolean(env.FIRST_PARTY_CANARY_EMAIL), inviteOnly: signupMode(env) === 'invite', kind: fields.get('kind') === 'branded' ? 'branded' : 'personal' };
+  return { ...destination(fields.get('source'), fields.get('return')), pilot: Boolean(env.FIRST_PARTY_CANARY_EMAIL), SIGNUP_LOOPBACK: env.SIGNUP_LOOPBACK, inviteOnly: signupMode(env) === 'invite', kind: fields.get('kind') === 'branded' ? 'branded' : 'personal' };
 }
 
 const addressOf = signup => signup.kind === 'personal' ? signup.recovery_email : signup.name + '@lefthanddev.com';
@@ -240,7 +240,9 @@ export default {
         return accountRedirect(env, accountPaths[pathname]);
       }
       if (pathname === '/signup/' || pathname === '/signup') {
-        return signupMode(env) === '0' ? signupPaused() : signupPage('', signupOptions(env, searchParams));
+        return signupMode(env) === '0'
+          ? signupPaused(200, searchParams.get('source'), env)
+          : signupPage('', signupOptions(env, searchParams));
       }
       if (pathname === '/signup/style.css') return style();
       if (pathname === '/signup/verify.js') return verifyScript();
