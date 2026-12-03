@@ -135,9 +135,12 @@ test('the account page and the sign-out page are branded and served without call
 const rauthyPage = '<template id="tpl_csrf_token">abcdefghijklmnopqrstuvwxyz012345</template>';
 const redirectTo = 'https://rashio.app/api/lhd/callback?code=c&state=s';
 
-async function signInPage({ routes, email = '', password = '', action = 'submit', passkeyFails = false }) {
+// promptHangs: the passkey prompt never answers. fastTimers: the page's give-up timers fire after 30 ms
+// instead of a minute, so a step that never answers can be tested.
+async function signInPage({ routes, email = '', password = '', action = 'submit', passkeyFails = false, promptHangs = false, fastTimers = false }) {
   const calls = [];
   const assigned = [];
+  const signals = [];
   let prompts = 0;
   const element = (extra = {}) => ({ value: '', disabled: false, textContent: '', listeners: {}, focus() { this.focused = true; },
     addEventListener(type, fn) { this.listeners[type] = fn; }, ...extra });
@@ -163,18 +166,23 @@ async function signInPage({ routes, email = '', password = '', action = 'submit'
   };
   const navigator = { credentials: { get: async options => {
     prompts += 1;
+    assert.ok(options.signal instanceof AbortSignal, 'the prompt can be cancelled');
+    signals.push(options.signal);
+    if (promptHangs) return new Promise(() => {});
     if (passkeyFails) throw new Error('NotAllowedError');
     assert.ok(ArrayBuffer.isView(options.publicKey.challenge), 'the challenge is handed over as bytes');
     return { id: 'cred', rawId: Uint8Array.of(1, 2), type: 'public-key', getClientExtensionResults: () => ({}),
       response: { authenticatorData: Uint8Array.of(3), clientDataJSON: Uint8Array.of(4), signature: Uint8Array.of(5), userHandle: null } };
   } } };
-  const context = vm.createContext({ document, location, window, fetch, navigator, TextEncoder, crypto, URL, URLSearchParams, atob, btoa, Response });
+  const timer = fastTimers ? (fn) => setTimeout(fn, 30) : setTimeout;
+  const context = vm.createContext({ document, location, window, fetch, navigator, TextEncoder, crypto, URL, URLSearchParams, atob, btoa, Response,
+    AbortController, setTimeout: timer, clearTimeout });
   vm.runInContext(scripts.get('/signin/app.js'), context);
   for (let waited = 0; passkey.disabled && waited < 2000; waited += 10) await new Promise(resolve => setTimeout(resolve, 10));
   assert.equal(passkey.disabled, false, 'the page is ready once it has Rauthy’s token: ' + status.textContent);
   if (action === 'submit') await form.listeners.submit({ preventDefault() {} });
   else await passkey.listeners.click();
-  return { calls, assigned, prompts, status, submit, passkey, password: form.elements.password };
+  return { calls, assigned, prompts, signals, status, submit, passkey, password: form.elements.password };
 }
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -227,6 +235,35 @@ test('declining the passkey prompt leaves the page usable with a plain message',
   assert.equal(page.passkey.disabled, false);
 });
 
+test('a passkey prompt that never answers is cancelled, says so, and leaves the page usable', async () => {
+  const page = await signInPage({ action: 'passkey', promptHangs: true, fastTimers: true, routes: { [startPath]: () => challenge() } });
+  assert.deepEqual(page.assigned, []);
+  assert.match(page.status.textContent, /That took too long/);
+  assert.equal(page.submit.disabled, false);
+  assert.equal(page.passkey.disabled, false);
+  assert.equal(page.signals.length, 1);
+  assert.equal(page.signals[0].aborted, true, 'the browser’s own prompt is cancelled as well');
+});
+
+test('after the password step, a passkey prompt that never answers says so instead of freezing on Signing in', async () => {
+  const page = await signInPage({ email: 'me@lefthanddev.com', promptHangs: true, fastTimers: true, routes: {
+    [authorizePath]: () => json({ code: 'c1', user_id: 'u', exp: 1 }),
+    [startPath]: () => challenge(),
+  } });
+  assert.match(page.status.textContent, /That took too long/);
+  assert.deepEqual(page.assigned, []);
+  assert.equal(page.submit.disabled, false);
+  assert.equal(page.passkey.disabled, false);
+});
+
+test('a request to Rauthy that never answers ends with a message, not a page that is busy for good', async () => {
+  const page = await signInPage({ email: 'me@lefthanddev.com', password: 'secret-1', fastTimers: true, routes: { [authorizePath]: () => new Promise(() => {}) } });
+  assert.match(page.status.textContent, /That took too long/);
+  assert.deepEqual(page.assigned, []);
+  assert.equal(page.submit.disabled, false);
+  assert.equal(page.passkey.disabled, false);
+});
+
 test('an account with only a password is asked for it, not told it failed', async () => {
   const page = await signInPage({ email: 'me@lefthanddev.com', routes: { [authorizePath]: () => json({ error: 'Unauthorized' }, 401) } });
   assert.match(page.status.textContent, /Enter your password, or use a passkey/);
@@ -257,9 +294,9 @@ test('a password plus passkey account still asks for the passkey after the passw
   assert.deepEqual(page.assigned, [redirectTo]);
 });
 
-test('an authenticator-app account, a busy server and an app that needs a passkey each get their own message', async () => {
+test('an account that wants an emailed code, a busy server and an app that needs a passkey each get their own message', async () => {
   const otp = await signInPage({ email: 'me@lefthanddev.com', routes: { [authorizePath]: () => json({ code: 'c', active_otps: ['x'] }) } });
-  assert.match(otp.status.textContent, /authenticator code/);
+  assert.match(otp.status.textContent, /code sent by email/);
   const slow = await signInPage({ email: 'me@lefthanddev.com', routes: { [authorizePath]: () => json({}, 429) } });
   assert.match(slow.status.textContent, /Too many tries/);
   const needs = await signInPage({ email: 'me@lefthanddev.com', password: 'x', routes: { [authorizePath]: () => json({}, 406) } });

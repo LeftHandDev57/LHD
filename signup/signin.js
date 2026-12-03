@@ -36,16 +36,33 @@ const base = {
   code_challenge_method: query.get('code_challenge_method') ?? 'S256',
 };
 const failed = new Error();
+const timedOut = new Error();
+const slow = 'That took too long. Try again, or use your password.';
 let csrf = '';
-const json = (path, body) => fetch(path, {
-  method: 'POST', credentials: 'same-origin', redirect: 'manual',
+
+// Give up on a step that never answers. A password manager's passkey prompt can close without a
+// reply and a request can hang; either would leave this page busy for good with nothing said.
+async function within(ms, work) {
+  const control = new AbortController();
+  let timer;
+  try {
+    return await Promise.race([
+      work(control.signal),
+      new Promise((resolve, reject) => { timer = setTimeout(() => { control.abort(); reject(timedOut); }, ms); }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+const json = (path, body) => within(30000, signal => fetch(path, {
+  method: 'POST', credentials: 'same-origin', redirect: 'manual', signal,
   headers: {'Content-Type': 'application/json', 'X-CSRF-Token': csrf}, body: JSON.stringify(body),
-});
+}));
 
 // Rauthy starts the session and hands out its CSRF token when the authorize address is visited.
 // Ask for it as a script (not a page visit) so the request reaches Rauthy and not this page.
 async function start() {
-  const visit = await fetch(location.pathname + location.search, {credentials: 'same-origin', headers: {Accept: '*/*'}});
+  const visit = await within(30000, signal => fetch(location.pathname + location.search, {credentials: 'same-origin', headers: {Accept: '*/*'}, signal}));
   if (!visit.ok) throw failed;
   csrf = (await visit.text()).match(/<template id="tpl_csrf_token">([\\w-]{16,128})<\\/template>/)?.[1] ?? '';
   if (!csrf) throw failed;
@@ -91,11 +108,15 @@ async function passkey(purpose) {
   if (!begin.ok) throw failed;
   const {code: challengeCode, rcr} = await begin.json();
   const options = rcr.publicKey;
-  const credential = await navigator.credentials.get({publicKey: {
-    ...options,
-    challenge: fromBase64Url(options.challenge),
-    allowCredentials: (options.allowCredentials ?? []).map(item => ({...item, id: fromBase64Url(item.id)})),
-  }});
+  // Wait as long as Rauthy allows for the person to answer, plus a little, then stop and say so.
+  const credential = await within(Math.min(Number(options.timeout) || 60000, 180000) + 5000, signal => navigator.credentials.get({
+    signal,
+    publicKey: {
+      ...options,
+      challenge: fromBase64Url(options.challenge),
+      allowCredentials: (options.allowCredentials ?? []).map(item => ({...item, id: fromBase64Url(item.id)})),
+    },
+  }));
   const finish = await json('/auth/v1/users/webauthn_finish', {code: challengeCode, data: {
     id: credential.id,
     rawId: toBase64Url(credential.rawId),
@@ -121,7 +142,7 @@ async function passkey(purpose) {
 }
 
 async function authorize(extra) {
-  const challenge = await fetch('/auth/v1/pow', {method: 'POST', credentials: 'same-origin'});
+  const challenge = await within(30000, signal => fetch('/auth/v1/pow', {method: 'POST', credentials: 'same-origin', signal}));
   if (!challenge.ok) throw failed;
   const pow = await solve(await challenge.text());
   return json('/auth/v1/oidc/authorize', {...base, pow, ...extra});
@@ -156,7 +177,7 @@ form.addEventListener('submit', async event => {
     if (result.status === 200) {
       const answer = await result.json();
       if (answer.active_otps) {
-        busy(false, 'This account asks for an authenticator code, which this page can’t take yet.');
+        busy(false, 'This account asks for a code sent by email, which this page can’t take yet.');
         return;
       }
       status.textContent = 'Confirm with your passkey…';
@@ -176,12 +197,12 @@ form.addEventListener('submit', async event => {
       return;
     }
     throw failed;
-  } catch {
+  } catch (error) {
     if (!csrf) {
       status.textContent = 'This app can’t sign you in right now. Go back to the app and try again.';
       return;
     }
-    const message = password
+    const message = error === timedOut ? slow : password
       ? 'That email or password didn’t work. Check them and try again.'
       : 'That passkey didn’t work. Try again, or enter your password.';
     form.elements.password.value = '';
@@ -195,9 +216,9 @@ passkeyButton.addEventListener('click', async () => {
   try {
     await ready;
     await passkey('Discover');
-  } catch {
-    busy(false, csrf ? 'We couldn’t sign you in with a passkey. Try again, or use your email and password.'
-      : 'This app can’t sign you in right now. Go back to the app and try again.');
+  } catch (error) {
+    busy(false, !csrf ? 'This app can’t sign you in right now. Go back to the app and try again.'
+      : error === timedOut ? slow : 'We couldn’t sign you in with a passkey. Try again, or use your email and password.');
   }
 });
 `;

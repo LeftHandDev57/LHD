@@ -18,7 +18,7 @@ browser ── fetch/POST/script ─────────────> Traefi
   - An email with no password gets a passkey prompt if the account has a passkey, and a request for the password if it does not.
   - A password sign-in on an account that has a passkey still asks for the passkey afterwards.
   - The button asks Rauthy for any passkey saved for the site, with no email typed (a password manager, a phone or a security key answers), then finishes the sign-in with the token Rauthy returns. This only works for passkeys saved as discoverable. The account page has a checkbox for that, on by default.
-  - An account that uses an authenticator code gets a message; that flow does not exist yet.
+  - An account that asks for a one-time code sent by email gets a message; that step does not exist yet. (Rauthy 0.37.2 offers only this emailed code as a one-time code. It has no authenticator-app codes.)
 - Sign-in with `state=account` (the branded account page) ends at `/account`; any app's flow ends at its own callback.
 - Raw Rauthy browser pages (`/auth/v1`, `/auth/v1/account`) redirect to `/account`. Admin pages, assets, the callback, `.well-known` and the emailed reset links are untouched.
 - Sign-out: the confirmation page posts Rauthy's logout with its CSRF header and stops at the redirect reply, then shows the branded signed-out page. Rauthy's own page behaves the same way. The Worker never follows a redirect target it did not choose.
@@ -64,7 +64,7 @@ The Worker unit tests run in Node (`node --test signin.test.mjs signup.test.mjs`
 - A real hardware passkey (a software authenticator was used in the lab).
 - Cloudflare's actual runtime (tests ran in Node).
 - A browser that sends no `Accept: text/html` on page visits would reach Rauthy's own sign-in page instead of the branded one. Every current browser sends it.
-- Authenticator-code (TOTP) sign-in, which has no flow yet, and any Rauthy social-login providers.
+- Sign-in with an emailed one-time code, which has no step on the page yet, and any Rauthy social-login providers.
 
 ## Decisions
 
