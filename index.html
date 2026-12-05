@@ -119,6 +119,9 @@
     .sheet-head nav a:hover { color: var(--red); }
     @media (max-width: 720px) { .sheet-head .field.optional { display: none; } .sheet-head { gap: 1rem; } .sheet-head nav { gap: 1rem; font-size: 0.82rem; } }
     .sheet-head nav a { white-space: nowrap; }
+    /* Narrow phones: About is one scroll away, so the bar keeps its four other items on one line. */
+    @media (max-width: 480px) { .sheet-head nav a.nav-about { display: none; } }
+    @media (max-width: 360px) { .sheet-head nav { gap: 0.5rem; font-size: 0.74rem; } }
     .sheet-head .logo { color: var(--ink); display: block; align-self: flex-end; margin-bottom: -0.1rem; }
     .sheet-head .logo svg { display: block; height: 1.9rem; width: auto; }
     .sheet-head .logo:hover { color: var(--red); }
@@ -443,7 +446,8 @@
       <span class="field optional">Date: <b id="today">Today</b></span>
       <nav aria-label="Primary">
         <a href="#problems">Projects</a>
-        <a href="#key">About</a>
+        <a href="https://publish.lefthanddev.com/">Websites</a>
+        <a class="nav-about" href="#key">About</a>
         <a class="nav-contact" href="#contact">Contact</a>
         <button type="button" class="theme-toggle" id="theme-toggle" aria-label="Switch to dark mode"><span class="tt-ink" aria-hidden="true"></span><span class="tt-label">Dark</span></button>
       </nav>
@@ -460,7 +464,7 @@
             <a class="textlink" id="account-link" href="/signup/sign-in?from=home">Sign in</a>
             <a class="btn" id="admin-link" href="/signup/admin" hidden>Admin</a>
             <a class="textlink" href="/signup/forgot">Forgot password?</a>
-            <a class="textlink" href="#problems">Browse the 23 projects <span aria-hidden="true">&darr;</span></a>
+            <a class="textlink" href="#problems">Browse the 24 projects <span aria-hidden="true">&darr;</span></a>
             <a class="textlink" href="#key">Who is writing this?</a>
             <a class="textlink" href="#contact">Get in touch</a>
           </div>
@@ -481,7 +485,7 @@
         <p class="sec-sub">Each one started as a real problem in a real room: a stats class, a CS lab, a weld shop. Most open in the browser with no account and nothing to install.</p>
         </div>
         <div class="filters" role="group" aria-label="Filter problems">
-          <button type="button" aria-pressed="true" data-filter="all">All 23</button>
+          <button type="button" aria-pressed="true" data-filter="all">All 24</button>
           <button type="button" aria-pressed="false" data-filter="class">The classroom</button>
           <button type="button" aria-pressed="false" data-filter="make">Math &amp; making</button>
           <button type="button" aria-pressed="false" data-filter="lab">Home lab</button>
@@ -608,6 +612,14 @@
             <span class="given"><b>Given:</b> Qwen3-VL, Ollama</span>
             <span class="links"><a class="go" href="https://11gauge.pages.dev/">Open it &rarr;</a><a href="https://github.com/shuff57/11Gauge">Source</a></span>
           </article>
+
+          <article class="prob s3 reveal" data-cat="make">
+            <figure class="print"><a class="card-link" href="https://publish.lefthanddev.com/" tabindex="-1" aria-hidden="true" title="Open publiSH"></a><img src="img/publish.webp" width="1280" height="800" loading="lazy" alt="publiSH's home page: the headline A website for your business, built with you, beside a photo of a desk."><figcaption class="strip"><span class="stamp live">Live</span><span class="note" aria-hidden="true">built for 3D4U first</span></figcaption></figure>
+            <div class="head"><span class="n">16.</span><h3><a href="https://publish.lefthanddev.com/">publi<span class="sh">SH</span></a></h3></div>
+            <p><strong class="lead">Websites for small businesses, built with the owner and kept running.</strong> Pick one of 22 templates, restyle it right on the page, then edit and publish it yourself. Shops get a cart and Stripe checkout.</p>
+            <span class="given"><b>Given:</b> Next.js, Cloudflare Workers, D1</span>
+            <span class="links"><a class="go" href="https://publish.lefthanddev.com/">Open it &rarr;</a><a href="https://github.com/shuff57/publiSH">Source</a></span>
+          </article>
         </div>
 
         <div class="sec-title"><h2 id="loose-title">Loose-leaf</h2><span class="note" style="font-size:1.5rem" aria-hidden="true">source only. the work is shown.</span></div>
@@ -615,24 +627,24 @@
         <div class="ll-group" data-cat="class">
           <h3 class="grp">The classroom</h3>
           <ol class="looseleaf">
-            <li><span class="n">16.</span><div class="nm"><h3><a href="https://github.com/shuff57/O.G.R.E-OllamaGradingRubricEvaluator">O.G.R.E<span class="arr" aria-hidden="true"> &#8599;</span></a></h3></div><p>Grades 30 written responses in minutes on a local model. No cloud.</p></li>
-            <li><span class="n">17.</span><div class="nm"><h3><a href="https://github.com/shuff57/viSHion">vi<span class="sh">SH</span>ion<span class="arr" aria-hidden="true"> &#8599;</span></a></h3></div><p>Handwriting OCR for stacks of student pages, on a local vision server.</p></li>
-            <li><span class="n">18.</span><div class="nm"><h3><a href="https://github.com/shuff57/documentaSHion">documenta<span class="sh">SH</span>ion<span class="arr" aria-hidden="true"> &#8599;</span></a></h3></div><p>Scans worksheets on a ScanSnap iX500 into searchable PDFs. AI fixes wait for your OK.</p></li>
-            <li><span class="n">19.</span><div class="nm"><h3><a href="https://github.com/shuff57/syllabus-quickref">syllabus-quickref<span class="arr" aria-hidden="true"> &#8599;</span></a></h3></div><p>Turns a syllabus into one page a student reads in ninety seconds.</p></li>
+            <li><span class="n">17.</span><div class="nm"><h3><a href="https://github.com/shuff57/O.G.R.E-OllamaGradingRubricEvaluator">O.G.R.E<span class="arr" aria-hidden="true"> &#8599;</span></a></h3></div><p>Grades 30 written responses in minutes on a local model. No cloud.</p></li>
+            <li><span class="n">18.</span><div class="nm"><h3><a href="https://github.com/shuff57/viSHion">vi<span class="sh">SH</span>ion<span class="arr" aria-hidden="true"> &#8599;</span></a></h3></div><p>Handwriting OCR for stacks of student pages, on a local vision server.</p></li>
+            <li><span class="n">19.</span><div class="nm"><h3><a href="https://github.com/shuff57/documentaSHion">documenta<span class="sh">SH</span>ion<span class="arr" aria-hidden="true"> &#8599;</span></a></h3></div><p>Scans worksheets on a ScanSnap iX500 into searchable PDFs. AI fixes wait for your OK.</p></li>
+            <li><span class="n">20.</span><div class="nm"><h3><a href="https://github.com/shuff57/syllabus-quickref">syllabus-quickref<span class="arr" aria-hidden="true"> &#8599;</span></a></h3></div><p>Turns a syllabus into one page a student reads in ninety seconds.</p></li>
           </ol>
         </div>
         <div class="ll-group" data-cat="make">
           <h3 class="grp">Math &amp; making</h3>
           <ol class="looseleaf">
-            <li><span class="n">20.</span><div class="nm"><h3><a href="https://github.com/shuff57/reshape-cad">re<span class="sh">SH</span>ape CAD<span class="arr" aria-hidden="true"> &#8599;</span></a></h3></div><p>Plain-words CAD on its own Rust B-rep kernel. It refuses what it can&#8217;t build.</p></li>
-            <li><span class="n">21.</span><div class="nm"><h3><a href="https://github.com/shuff57/reSHape">re<span class="sh">SH</span>ape<span class="arr" aria-hidden="true"> &#8599;</span></a></h3></div><p>Turns STL and 3MF meshes back into STEP solids with true geometry.</p></li>
+            <li><span class="n">21.</span><div class="nm"><h3><a href="https://github.com/shuff57/reshape-cad">re<span class="sh">SH</span>ape CAD<span class="arr" aria-hidden="true"> &#8599;</span></a></h3></div><p>Plain-words CAD on its own Rust B-rep kernel. It refuses what it can&#8217;t build.</p></li>
+            <li><span class="n">22.</span><div class="nm"><h3><a href="https://github.com/shuff57/reSHape">re<span class="sh">SH</span>ape<span class="arr" aria-hidden="true"> &#8599;</span></a></h3></div><p>Turns STL and 3MF meshes back into STEP solids with true geometry.</p></li>
           </ol>
         </div>
         <div class="ll-group" data-cat="lab">
           <h3 class="grp">Home lab</h3>
           <ol class="looseleaf">
-            <li><span class="n">22.</span><div class="nm"><h3><a href="https://github.com/shuff57/roku-lhd-launcher">LHD Launcher<span class="arr" aria-hidden="true"> &#8599;</span></a></h3></div><p>A motion-forward home screen and photo screensaver for Roku TV.</p></li>
-            <li><span class="n">23.</span><div class="nm"><h3><a href="https://github.com/shuff57/agent-evo">Agent-Evo<span class="arr" aria-hidden="true"> &#8599;</span></a></h3></div><p>The agent framework behind this page. It edits itself after each session.</p></li>
+            <li><span class="n">23.</span><div class="nm"><h3><a href="https://github.com/shuff57/roku-lhd-launcher">LHD Launcher<span class="arr" aria-hidden="true"> &#8599;</span></a></h3></div><p>A motion-forward home screen and photo screensaver for Roku TV.</p></li>
+            <li><span class="n">24.</span><div class="nm"><h3><a href="https://github.com/shuff57/agent-evo">Agent-Evo<span class="arr" aria-hidden="true"> &#8599;</span></a></h3></div><p>The agent framework behind this page. It edits itself after each session.</p></li>
           </ol>
         </div>
       </section>
