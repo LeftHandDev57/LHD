@@ -30,8 +30,8 @@ Code (all in `signup/`): `signin.js` (sign-in, sign-out, redirects), `account.js
 
 The proxy needs three rules, all for `GET` requests on the login host:
 
-1. The five static files (`/signin/app.js`, `/signin/logout.js`, `/signin/signed-out`, `/account`, `/account/app.js`) go to the Worker.
-2. Page visits (`Accept: text/html`) to the authorize, logout, `/auth/v1` and raw account addresses go to the Worker. Script requests to the same addresses must reach Rauthy, so the rule matches on the `Accept` header.
+1. The six static files (`/signin/app.js`, `/signin/logout.js`, `/signin/provider.js`, `/signin/signed-out`, `/account`, `/account/app.js`) go to the Worker.
+2. Page visits (`Accept: text/html`) to the authorize, logout, `/auth/v1`, raw account and Google return (`/auth/v1/providers/callback`) addresses go to the Worker. Script requests to the same addresses must reach Rauthy, so the rule matches on the `Accept` header.
 3. The page font, `/fonts/bricolage-latin.woff2`, goes to the Worker with no prefix added. It exists on `lefthanddev.com` but not on the login host, so without this rule the pages fall back to a system font.
 
 Rules 1 and 2 use the prefix pattern described above. The exact configuration is kept privately with the server's other settings.
@@ -39,6 +39,8 @@ Rules 1 and 2 use the prefix pattern described above. The exact configuration is
 Worker: set `LHD_BRANDED_LOGIN = "1"` in `wrangler.toml` and deploy. Deploying first is harmless because nothing routes to those pages until the proxy rules exist.
 
 Rollback: remove the proxy rules or set `LHD_BRANDED_LOGIN=0`.
+
+Sign in with Google (optional, off by default): set `LHD_GOOGLE_PROVIDER_ID` to the id of the Google provider configured in Rauthy and the sign-in page shows a Google button. The page then follows Rauthy's own provider steps from the browser, so the Worker still calls nobody. Google sends the person back to Rauthy's callback address, which the proxy rules above send to a branded page (`/signin/provider.js`) that hands Google's answer to Rauthy and says plainly what Rauthy answered. Rauthy's auto-onboarding and auto-link settings decide who may sign in this way: with auto-link off, a person who already has an account with that email is told to use their password or passkey instead. Unset the variable to remove the button. Add the two proxy paths before setting it.
 
 ## Production Rauthy settings (read-only check, 2026-12-02)
 

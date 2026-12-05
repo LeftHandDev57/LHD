@@ -69,7 +69,7 @@ test('only page visits are served, never a form post or an API call', async t =>
 
 test('the sign-in and sign-out scripts are served to the login origin only', async t => {
   silent(t);
-  for (const path of ['/signin/app.js', '/signin/logout.js', '/account/app.js']) {
+  for (const path of ['/signin/app.js', '/signin/logout.js', '/signin/provider.js', '/account/app.js']) {
     const served = await worker.fetch(visit(path, {}), env);
     assert.equal(served.status, 200, path);
     assert.match(served.headers.get('Content-Type'), /javascript/);
@@ -134,11 +134,16 @@ test('the account page and the sign-out page are branded and served without call
 // stand-in for the browser's passkey prompt. Nothing here touches a network.
 const rauthyPage = '<template id="tpl_csrf_token">abcdefghijklmnopqrstuvwxyz012345</template>';
 const redirectTo = 'https://rashio.app/api/lhd/callback?code=c&state=s';
+const googleId = '01JSuJ7kecsgMHMGs85X0zvY';
+const googleStart = '/auth/v1/providers/login';
+const googleUrl = 'https://accounts.google.com/o/oauth2/v2/auth?client_id=x&state=y';
 
 // promptHangs: the passkey prompt never answers. fastTimers: the page's give-up timers fire after 30 ms
 // instead of a minute, so a step that never answers can be tested.
-async function signInPage({ routes, email = '', password = '', action = 'submit', passkeyFails = false, promptHangs = false, fastTimers = false }) {
+async function signInPage({ routes, email = '', password = '', action = 'submit', passkeyFails = false, promptHangs = false, fastTimers = false, google = false }) {
   const calls = [];
+  const stored = {};
+  const localStorage = { setItem: (name, value) => { stored[name] = value; } };
   const assigned = [];
   const signals = [];
   let prompts = 0;
@@ -149,15 +154,17 @@ async function signInPage({ routes, email = '', password = '', action = 'submit'
   const status = element();
   const form = element({ elements: { email: element({ value: email }), password: element({ value: password }) },
     querySelector: () => submit });
-  const document = { querySelector: selector => ({ '#signin': form, '#signin-status': status, '#passkey': passkey })[selector] };
+  const googleButton = google ? element({ disabled: true, dataset: { provider: googleId } }) : undefined;
+  const document = { querySelector: selector => ({ '#signin': form, '#signin-status': status, '#passkey': passkey, '#google': googleButton })[selector] };
   const href = 'https://login.example/auth/v1/oidc/authorize?client_id=rashio&redirect_uri=https%3A%2F%2Frashio.app%2Fcb&state=s&nonce=n&code_challenge=x&code_challenge_method=S256&scope=openid+email';
   const url = new URL(href);
   const location = { pathname: url.pathname, search: url.search, href };
-  const window = { location: { href, origin: url.origin, assign: target => assigned.push(target) } };
+  const window = { location: { href, origin: url.origin, assign: target => assigned.push(target) },
+    addEventListener: (type, fn) => { window.listeners[type] = fn; }, listeners: {} };
   const fetch = async (input, init = {}) => {
     const path = new URL(input, href).pathname;
     const body = init.body ? JSON.parse(init.body) : undefined;
-    calls.push({ path, body });
+    calls.push({ path, body, headers: init.headers });
     if (path === '/auth/v1/oidc/authorize' && !init.method) return new Response(rauthyPage);
     if (path === '/auth/v1/pow') return new Response('1:10:1700000000:salt');
     const route = routes[path];
@@ -175,14 +182,16 @@ async function signInPage({ routes, email = '', password = '', action = 'submit'
       response: { authenticatorData: Uint8Array.of(3), clientDataJSON: Uint8Array.of(4), signature: Uint8Array.of(5), userHandle: null } };
   } } };
   const timer = fastTimers ? (fn) => setTimeout(fn, 30) : setTimeout;
-  const context = vm.createContext({ document, location, window, fetch, navigator, TextEncoder, crypto, URL, URLSearchParams, atob, btoa, Response,
+  const context = vm.createContext({ document, location, window, fetch, navigator, localStorage, TextEncoder, crypto, URL, URLSearchParams, atob, btoa, Response,
     AbortController, setTimeout: timer, clearTimeout });
   vm.runInContext(scripts.get('/signin/app.js'), context);
   for (let waited = 0; passkey.disabled && waited < 2000; waited += 10) await new Promise(resolve => setTimeout(resolve, 10));
   assert.equal(passkey.disabled, false, 'the page is ready once it has Rauthy’s token: ' + status.textContent);
+  if (googleButton) assert.equal(googleButton.disabled, false, 'the Google button is ready at the same time');
   if (action === 'submit') await form.listeners.submit({ preventDefault() {} });
+  else if (action === 'google') await googleButton.listeners.click();
   else await passkey.listeners.click();
-  return { calls, assigned, prompts, signals, status, submit, passkey, password: form.elements.password };
+  return { calls, assigned, prompts, signals, status, submit, passkey, google: googleButton, stored, window, password: form.elements.password };
 }
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -302,4 +311,281 @@ test('an account that wants an emailed code, a busy server and an app that needs
   const needs = await signInPage({ email: 'me@lefthanddev.com', password: 'x', routes: { [authorizePath]: () => json({}, 406) } });
   assert.match(needs.status.textContent, /needs a passkey/);
   for (const page of [otp, slow, needs]) assert.deepEqual(page.assigned, []);
+});
+
+// ---- Sign in with Google ------------------------------------------------------------------------------
+const withGoogle = { ...env, LHD_GOOGLE_PROVIDER_ID: googleId };
+const authorizeVisit = e => worker.fetch(visit('/auth/v1/oidc/authorize?' + query), e);
+
+test('there is no Google button unless a provider id is set, and a bad id is ignored', async t => {
+  silent(t);
+  assert.doesNotMatch(await (await authorizeVisit(env)).text(), /google/i);
+  for (const bad of ['', 'short', 'has space in it 123456', '"><script>x</script>', 'a'.repeat(41), '01JSuJ7kecsgMHMGs85X0zv-']) {
+    assert.doesNotMatch(await (await authorizeVisit({ ...env, LHD_GOOGLE_PROVIDER_ID: bad })).text(), /google/i, bad);
+  }
+});
+
+test('with a provider id the page has a Google button, and the Worker still calls nobody', async t => {
+  silent(t);
+  const response = await authorizeVisit(withGoogle);
+  const body = await response.text();
+  assert.match(body, new RegExp(`<button id="google" type="button" class="provider" data-provider="${googleId}" disabled>`));
+  assert.match(body, /<span>Sign in with Google<\/span>/);
+  assert.doesNotMatch(body, /personal account/i, 'no label about personal accounts');
+  assert.doesNotMatch(body, /rauthy/i);
+  assert.doesNotMatch(body, /<script>|onclick|style="/i, 'nothing the page’s content rules would block');
+  assert.match(response.headers.get('Content-Security-Policy'), /script-src 'self'/);
+  assert.equal(response.headers.getSetCookie().length, 0);
+});
+
+test('Sign in with Google follows Rauthy’s own steps and leaves for the address Rauthy gives', async () => {
+  const page = await signInPage({ google: true, action: 'google', routes: {
+    [googleStart]: () => new Response('xsrf-from-rauthy', { status: 202, headers: { Location: googleUrl } }),
+  } });
+  const order = page.calls.map(call => call.path);
+  assert.ok(order.indexOf('/auth/v1/pow') > -1 && order.indexOf('/auth/v1/pow') < order.indexOf(googleStart), 'the one-time proof comes first');
+  const start = page.calls.find(call => call.path === googleStart);
+  assert.equal(start.headers['X-CSRF-Token'], 'abcdefghijklmnopqrstuvwxyz012345');
+  assert.equal(start.body.provider_id, googleId);
+  assert.equal(start.body.client_id, 'rashio');
+  assert.equal(start.body.redirect_uri, 'https://rashio.app/cb');
+  assert.match(start.body.pow, /^1:10:1700000000:salt\d+$/);
+  assert.ok(!('email' in start.body) && !('password' in start.body));
+  // The proof key: what is sent is the hash of what is kept, under the names Rauthy's callback page reads.
+  const verifier = page.stored.pkce_verifier_upstream;
+  assert.match(verifier, /^[\w-]{80,90}$/);
+  const hash = Buffer.from(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier))).toString('base64url');
+  assert.equal(start.body.pkce_challenge, hash);
+  assert.equal(page.stored.provider_token, 'xsrf-from-rauthy');
+  assert.equal(page.stored.lhd_csrf, 'abcdefghijklmnopqrstuvwxyz012345', 'the return page needs the same token');
+  assert.equal(page.stored.lhd_signin_back, '/auth/v1/oidc/authorize?client_id=rashio&redirect_uri=https%3A%2F%2Frashio.app%2Fcb&state=s&nonce=n&code_challenge=x&code_challenge_method=S256&scope=openid+email', 'and the way back');
+  assert.deepEqual(page.assigned, [googleUrl]);
+  assert.deepEqual(page.prompts, 0, 'no passkey prompt');
+});
+
+test('Sign in with Google that Rauthy refuses, or sends somewhere unsafe, says so and goes nowhere', async () => {
+  for (const answer of [
+    () => new Response('{}', { status: 400 }),
+    () => new Response('x', { status: 202 }),
+    () => new Response('x', { status: 202, headers: { Location: 'http://accounts.google.com/o' } }),
+    () => new Response('x', { status: 202, headers: { Location: 'javascript:alert(1)' } }),
+  ]) {
+    const page = await signInPage({ google: true, action: 'google', routes: { [googleStart]: answer } });
+    assert.deepEqual(page.assigned, []);
+    assert.match(page.status.textContent, /couldn’t start Google sign-in/);
+    assert.equal(page.google.disabled, false);
+    assert.equal(page.submit.disabled, false);
+    assert.equal(page.passkey.disabled, false);
+  }
+});
+
+test('Sign in with Google that never answers ends with a message, not a page that is busy for good', async () => {
+  const page = await signInPage({ google: true, action: 'google', fastTimers: true, routes: { [googleStart]: () => new Promise(() => {}) } });
+  assert.match(page.status.textContent, /That took too long/);
+  assert.deepEqual(page.assigned, []);
+  assert.equal(page.google.disabled, false);
+});
+
+test('every button is locked while Google sign-in is under way', async () => {
+  let during;
+  const page = await signInPage({ google: true, action: 'google', routes: { [googleStart]: () => new Response('t', { status: 202, headers: { Location: googleUrl } }) } });
+  during = page;
+  assert.deepEqual(during.assigned, [googleUrl]);
+  // Left locked on the way out: the browser is already leaving for Google.
+  assert.equal(during.google.disabled, true);
+  assert.equal(during.submit.disabled, true);
+  assert.equal(during.passkey.disabled, true);
+});
+
+test('coming Back from Google to the saved page unlocks it, and a fresh load is left alone', async () => {
+  const page = await signInPage({ google: true, action: 'google', routes: { [googleStart]: () => new Response('t', { status: 202, headers: { Location: googleUrl } }) } });
+  assert.equal(page.google.disabled, true);
+  page.window.listeners.pageshow({ persisted: false });
+  assert.equal(page.google.disabled, true, 'a fresh load is not a return');
+  page.window.listeners.pageshow({ persisted: true });
+  assert.equal(page.google.disabled, false);
+  assert.equal(page.submit.disabled, false);
+  assert.equal(page.passkey.disabled, false);
+  assert.equal(page.status.textContent, '');
+});
+
+// ---- The page Google sends the person back to ---------------------------------------------------------
+const callbackPath = '/auth/v1/providers/callback';
+const returnQuery = '?state=gs&code=gc';
+const authorizeBack = '/auth/v1/oidc/authorize?' + query;
+const kept = () => ({ lhd_csrf: 'abcdefghijklmnopqrstuvwxyz012345', pkce_verifier_upstream: 'verifier-1', provider_token: 'xsrf-1', lhd_signin_back: authorizeBack });
+
+test('the return page is a branded page for visits only, and the Worker still calls nobody', async t => {
+  silent(t);
+  const response = await worker.fetch(visit(callbackPath + returnQuery), env);
+  assert.equal(response.status, 200);
+  const body = await response.text();
+  assert.match(body, /<title>Signing you in \| Left Hand Dev<\/title>/);
+  assert.doesNotMatch(body, /rauthy|google/i);
+  assert.match(body, /<script src="\/signin\/provider\.js" defer><\/script>/);
+  assert.match(response.headers.get('Content-Security-Policy'), /script-src 'self'.*connect-src 'self'/);
+  assert.equal(response.headers.getSetCookie().length, 0);
+  // Rauthy's own script requests to the same address are left alone, as is anything that is not a visit.
+  for (const headers of [{ Accept: '*/*' }, { 'Sec-Fetch-Mode': 'cors', Accept: '*/*' }]) {
+    assert.equal((await worker.fetch(visit(callbackPath + returnQuery, headers), env)).status, 404);
+  }
+  assert.equal((await worker.fetch(new Request(login + callbackPath, { method: 'POST', body: '{}', headers: { Origin: login } }), env)).status, 404);
+  const proxied = await worker.fetch(visit('/signup/_activation' + callbackPath + returnQuery, html, site), env);
+  assert.equal(proxied.status, 200);
+});
+
+test('the return script only talks to its own origin and to Rauthy’s callback address', () => {
+  const returned = scripts.get('/signin/provider.js');
+  assert.doesNotMatch(returned, /https?:\/\//);
+  assert.match(returned, /'\/auth\/v1\/providers\/callback'/);
+  assert.match(returned, /backPath\.startsWith\('\/auth\/v1\/oidc\/authorize\?'\)/);
+});
+
+async function returnPage({ search = returnQuery, store = kept(), routes = {}, fastTimers = false, promptHangs = false, passkeyFails = false } = {}) {
+  const calls = [];
+  const assigned = [];
+  let prompts = 0;
+  let atPrompt = null;
+  const element = (extra = {}) => ({ textContent: '', dataset: {}, ...extra });
+  const status = element();
+  const back = element({ hidden: true });
+  const link = element({ href: '/account' });
+  const localStorage = { getItem: name => store[name] ?? null, setItem: (name, value) => { store[name] = value; }, removeItem: name => { delete store[name]; } };
+  const document = { querySelector: selector => ({ '#provider-status': status, '#provider-back': back, '#provider-back-link': link })[selector] };
+  const href = login + callbackPath + search;
+  const url = new URL(href);
+  const location = { pathname: url.pathname, search: url.search, href };
+  const window = { location: { href, origin: login, assign: target => assigned.push(target) } };
+  const fetch = async (input, init = {}) => {
+    const path = new URL(input, href).pathname;
+    const body = init.body ? JSON.parse(init.body) : undefined;
+    calls.push({ path, body, headers: init.headers });
+    const route = routes[path];
+    if (!route) throw new Error('unexpected call ' + path);
+    return route(body);
+  };
+  const navigator = { credentials: { get: async options => {
+    prompts += 1;
+    atPrompt = Object.keys(store).sort();
+    if (promptHangs) return new Promise(() => {});
+    if (passkeyFails) throw new Error('NotAllowedError');
+    assert.ok(ArrayBuffer.isView(options.publicKey.challenge));
+    return { id: 'cred', rawId: Uint8Array.of(1, 2), type: 'public-key', getClientExtensionResults: () => ({}),
+      response: { authenticatorData: Uint8Array.of(3), clientDataJSON: Uint8Array.of(4), signature: Uint8Array.of(5), userHandle: null } };
+  } } };
+  const timer = fastTimers ? fn => setTimeout(fn, 30) : setTimeout;
+  const context = vm.createContext({ document, location, window, fetch, navigator, localStorage, TextEncoder, crypto, URL, URLSearchParams, atob, btoa, Response,
+    AbortController, setTimeout: timer, clearTimeout });
+  vm.runInContext(scripts.get('/signin/provider.js'), context);
+  for (let waited = 0; !assigned.length && status.dataset.state !== 'error' && waited < 3000; waited += 10) await new Promise(resolve => setTimeout(resolve, 10));
+  await new Promise(resolve => setTimeout(resolve, 20));
+  return { calls, assigned, prompts, status, back, link, store, atPrompt };
+}
+const callback = status => () => new Response(status === 202 ? 'x' : null, { status, headers: status === 202 ? { Location: redirectTo } : {} });
+const noSecretsLeft = page => assert.deepEqual(Object.keys(page.store).sort(), ['lhd_signin_back'], 'the one-use secrets are gone');
+
+test('Google’s answer goes to Rauthy as is, with the kept proof key and token, and a good reply goes on to the app', async () => {
+  const page = await returnPage({ routes: { [callbackPath]: callback(202) } });
+  assert.equal(page.calls.length, 1);
+  assert.deepEqual(page.calls[0].body, { state: 'gs', code: 'gc', pkce_verifier: 'verifier-1', xsrf_token: 'xsrf-1' });
+  assert.equal(page.calls[0].headers['X-CSRF-Token'], 'abcdefghijklmnopqrstuvwxyz012345');
+  assert.deepEqual(page.assigned, [redirectTo]);
+  noSecretsLeft(page);
+  const withIssuer = await returnPage({ search: returnQuery + '&iss=https%3A%2F%2Faccounts.google.com', routes: { [callbackPath]: callback(202) } });
+  assert.equal(withIssuer.calls[0].body.iss_atproto, 'https://accounts.google.com');
+});
+
+test('the account page’s own client ends on the branded account page', async () => {
+  const store = { ...kept(), lhd_signin_back: '/auth/v1/oidc/authorize?client_id=rauthy&state=account' };
+  const page = await returnPage({ store, routes: { [callbackPath]: () => new Response('x', { status: 202, headers: { Location: login + '/auth/v1/oidc/callback?code=c&state=account' } }) } });
+  assert.deepEqual(page.assigned, ['/account']);
+});
+
+test('an account that needs a passkey after Google gets the passkey prompt, then goes on', async () => {
+  const page = await returnPage({ routes: {
+    [callbackPath]: () => json({ code: 'k9' }),
+    [startPath]: () => challenge(),
+    [finishPath]: () => json({ loc: redirectTo }, 202),
+  } });
+  assert.deepEqual(page.calls.find(call => call.path === startPath).body, { purpose: { Login: 'k9' } });
+  assert.equal(page.prompts, 1);
+  assert.deepEqual(page.atPrompt, ['lhd_csrf', 'lhd_signin_back'], 'the one-use secrets are already spent while the prompt is open');
+  assert.deepEqual(page.assigned, [redirectTo]);
+  noSecretsLeft(page);
+  const declined = await returnPage({ passkeyFails: true, routes: { [callbackPath]: () => json({ code: 'k9' }), [startPath]: () => challenge() } });
+  assert.deepEqual(declined.assigned, []);
+  assert.match(declined.status.textContent, /Google sign-in didn’t work/);
+  assert.equal(declined.back.hidden, false);
+  noSecretsLeft(declined);
+});
+
+test('an existing account, a person who is not known, a busy server and the rest each get a plain message and a way back', async () => {
+  const cases = [
+    [403, /already have a LeftHandDev account with this email/],
+    [404, /no LeftHandDev account for that Google account/],
+    [406, /needs a passkey/],
+    [429, /Too many tries/],
+    [206, /terms have changed/],
+    [500, /Google sign-in didn’t work/],
+  ];
+  for (const [code, message] of cases) {
+    const page = await returnPage({ routes: { [callbackPath]: () => json({ message: 'raw text from Rauthy' }, code) } });
+    assert.match(page.status.textContent, message, String(code));
+    assert.doesNotMatch(page.status.textContent, /raw text|rauthy/i, 'Rauthy’s own wording is not shown');
+    assert.equal(page.status.dataset.state, 'error');
+    assert.equal(page.back.hidden, false);
+    assert.equal(page.link.href, authorizeBack, 'back goes to the page the person started from');
+    assert.deepEqual(page.assigned, []);
+    noSecretsLeft(page);
+  }
+  const otp = await returnPage({ routes: { [callbackPath]: () => json({ code: 'c', active_otps: ['x'] }) } });
+  assert.match(otp.status.textContent, /code sent by email/);
+  assert.deepEqual(otp.assigned, []);
+  noSecretsLeft(otp);
+});
+
+test('an account that Google just linked, or that needs details, goes to the account page', async () => {
+  for (const code of [204, 205]) {
+    const page = await returnPage({ routes: { [callbackPath]: () => new Response(null, { status: code }) } });
+    assert.deepEqual(page.assigned, ['/account'], String(code));
+    noSecretsLeft(page);
+  }
+});
+
+test('when Google itself says no, or the kept details are missing, nobody is called', async () => {
+  const none = await returnPage({ search: '?error=access_denied&state=gs', routes: {} });
+  assert.match(none.status.textContent, /Google sign-in was cancelled/);
+  const other = await returnPage({ search: '?error=server_error&error_description=secret+words', routes: {} });
+  assert.match(other.status.textContent, /couldn’t sign you in/);
+  assert.doesNotMatch(other.status.textContent, /secret words/);
+  const missing = [{}, { ...kept(), lhd_csrf: undefined }, { ...kept(), pkce_verifier_upstream: undefined }, { ...kept(), provider_token: undefined }];
+  for (const store of missing) {
+    const page = await returnPage({ store, routes: {} });
+    assert.match(page.status.textContent, /has expired/);
+    assert.equal(page.calls.length, 0);
+  }
+  const noCode = await returnPage({ search: '?state=gs', routes: {} });
+  assert.match(noCode.status.textContent, /has expired/);
+  assert.equal(noCode.calls.length, 0);
+});
+
+test('the way back is only ever one of this site’s sign-in addresses', async () => {
+  for (const bad of ['https://evil.example/x', 'javascript:alert(1)', '//evil.example/', '/auth/v1/admin/users']) {
+    const page = await returnPage({ store: { ...kept(), lhd_signin_back: bad }, routes: { [callbackPath]: () => json({}, 403) } });
+    assert.equal(page.link.href, '/account', bad);
+  }
+});
+
+test('Rauthy sending the person somewhere unsafe, or never answering, ends with a message and goes nowhere', async () => {
+  for (const location of ['javascript:alert(1)', 'data:text/html,x', 'ftp://example.org/x']) {
+    const page = await returnPage({ routes: { [callbackPath]: () => new Response('x', { status: 202, headers: { Location: location } }) } });
+    assert.deepEqual(page.assigned, [], location);
+    assert.match(page.status.textContent, /Google sign-in didn’t work/);
+  }
+  const hang = await returnPage({ fastTimers: true, routes: { [callbackPath]: () => new Promise(() => {}) } });
+  assert.match(hang.status.textContent, /That took too long/);
+  assert.deepEqual(hang.assigned, []);
+  noSecretsLeft(hang);
+  const prompt = await returnPage({ fastTimers: true, promptHangs: true, routes: { [callbackPath]: () => json({ code: 'k9' }), [startPath]: () => challenge() } });
+  assert.match(prompt.status.textContent, /That took too long/);
 });

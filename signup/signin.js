@@ -19,22 +19,15 @@ const proxyPrefix = '/signup/_activation';
 
 export const brandedLoginEnabled = env => env.LHD_BRANDED_LOGIN === '1' && URL.canParse(env.SETUP_ORIGIN ?? '');
 
-const script = `
-const form = document.querySelector('#signin');
-const status = document.querySelector('#signin-status');
-const button = form.querySelector('button');
-const passkeyButton = document.querySelector('#passkey');
+// The id of the Google provider that is set up in Rauthy. The Google button is shown only when this
+// is set, so shipping this code changes nothing until it is switched on. The id goes into the page, so
+// anything that is not a plain id is ignored. The Worker never asks Rauthy for it.
+export const googleProviderId = env => /^[A-Za-z0-9]{16,40}$/.test(env.LHD_GOOGLE_PROVIDER_ID ?? '') ? env.LHD_GOOGLE_PROVIDER_ID : '';
+
+// What both pages' scripts share: giving up on a step that never answers, calling Rauthy with its
+// token, the passkey prompt and where to go once signed in.
+const common = `
 const encoder = new TextEncoder();
-const query = new URLSearchParams(location.search);
-const base = {
-  client_id: query.get('client_id'),
-  redirect_uri: query.get('redirect_uri'),
-  state: query.get('state') ?? '',
-  nonce: query.get('nonce') ?? '',
-  scopes: (query.get('scope') || 'openid').split(' ').filter(Boolean),
-  code_challenge: query.get('code_challenge') ?? '',
-  code_challenge_method: query.get('code_challenge_method') ?? 'S256',
-};
 const failed = new Error();
 const timedOut = new Error();
 const slow = 'That took too long. Try again, or use your password.';
@@ -59,42 +52,18 @@ const json = (path, body) => within(30000, signal => fetch(path, {
   headers: {'Content-Type': 'application/json', 'X-CSRF-Token': csrf}, body: JSON.stringify(body),
 }));
 
-// Rauthy starts the session and hands out its CSRF token when the authorize address is visited.
-// Ask for it as a script (not a page visit) so the request reaches Rauthy and not this page.
-async function start() {
-  const visit = await within(30000, signal => fetch(location.pathname + location.search, {credentials: 'same-origin', headers: {Accept: '*/*'}, signal}));
-  if (!visit.ok) throw failed;
-  csrf = (await visit.text()).match(/<template id="tpl_csrf_token">([\\w-]{16,128})<\\/template>/)?.[1] ?? '';
-  if (!csrf) throw failed;
-}
-
-async function solve(challenge) {
-  const difficulty = Number(challenge.split(':')[1]);
-  if (!/^1:\\d{2}:\\d+:/.test(challenge) || difficulty < 10 || difficulty > 22) throw failed;
-  const until = Date.now() + 25000;
-  const bytes = Math.floor(difficulty / 8);
-  const bits = difficulty % 8;
-  for (let counter = 0; Date.now() < until; counter += 64) {
-    const batch = Array.from({length: 64}, (_, i) => challenge + (counter + i));
-    const digests = await Promise.all(batch.map(value => crypto.subtle.digest('SHA-256', encoder.encode(value))));
-    const match = digests.findIndex(digest => {
-      const data = new Uint8Array(digest);
-      return data.slice(0, bytes).every(byte => byte === 0) && (bits === 0 || data[bytes] >> (8 - bits) === 0);
-    });
-    if (match >= 0) return batch[match];
-  }
-  throw failed;
-}
-
 const fromBase64Url = value => Uint8Array.from(atob(value.replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
 const toBase64Url = buffer => btoa(String.fromCharCode(...new Uint8Array(buffer))).replace(/\\+/g, '-').replace(/\\//g, '_').replace(/=+$/, '');
 
+// Where the person goes once Rauthy has signed them in. appState is the app's own state value
+// from the address that started the sign-in.
+let appState = '';
 function proceed(location) {
   const target = new URL(location, window.location.href);
   if (!['https:', 'http:'].includes(target.protocol)) throw failed;
   // Rauthy's built-in account client ends on its own callback screen. The session is already
   // signed in at this point, so go to the branded account page instead.
-  if (base.state === 'account' && target.origin === window.location.origin && target.pathname === '/auth/v1/oidc/callback') {
+  if (appState === 'account' && target.origin === window.location.origin && target.pathname === '/auth/v1/oidc/callback') {
     return window.location.assign('/account');
   }
   window.location.assign(target.href);
@@ -102,8 +71,9 @@ function proceed(location) {
 
 // purpose is {Login: code} after an email (and password) was accepted, or 'Discover' to let the
 // person pick any passkey they have for this site, with no email typed (a password manager such as
-// Bitwarden, the phone or a security key answers).
-async function passkey(purpose) {
+// Bitwarden, the phone or a security key answers). Gives back where Rauthy says to go next, if it
+// says so, and the rest of its answer.
+async function passkeyReply(purpose) {
   const begin = await json('/auth/v1/users/webauthn_start', {purpose});
   if (!begin.ok) throw failed;
   const {code: challengeCode, rcr} = await begin.json();
@@ -131,7 +101,57 @@ async function passkey(purpose) {
   }});
   if (finish.status !== 202) throw failed;
   const answer = await finish.json().catch(() => ({}));
-  const to = finish.headers.get('location') || answer.loc;
+  return {to: finish.headers.get('location') || answer.loc, answer};
+}
+`;
+
+const script = `${common}
+const form = document.querySelector('#signin');
+const status = document.querySelector('#signin-status');
+const button = form.querySelector('button');
+const passkeyButton = document.querySelector('#passkey');
+// Only on the page when a Google provider is switched on (see googleProviderId).
+const googleButton = document.querySelector('#google');
+const query = new URLSearchParams(location.search);
+const base = {
+  client_id: query.get('client_id'),
+  redirect_uri: query.get('redirect_uri'),
+  state: query.get('state') ?? '',
+  nonce: query.get('nonce') ?? '',
+  scopes: (query.get('scope') || 'openid').split(' ').filter(Boolean),
+  code_challenge: query.get('code_challenge') ?? '',
+  code_challenge_method: query.get('code_challenge_method') ?? 'S256',
+};
+appState = base.state;
+// Rauthy starts the session and hands out its CSRF token when the authorize address is visited.
+// Ask for it as a script (not a page visit) so the request reaches Rauthy and not this page.
+async function start() {
+  const visit = await within(30000, signal => fetch(location.pathname + location.search, {credentials: 'same-origin', headers: {Accept: '*/*'}, signal}));
+  if (!visit.ok) throw failed;
+  csrf = (await visit.text()).match(/<template id="tpl_csrf_token">([\\w-]{16,128})<\\/template>/)?.[1] ?? '';
+  if (!csrf) throw failed;
+}
+
+async function solve(challenge) {
+  const difficulty = Number(challenge.split(':')[1]);
+  if (!/^1:\\d{2}:\\d+:/.test(challenge) || difficulty < 10 || difficulty > 22) throw failed;
+  const until = Date.now() + 25000;
+  const bytes = Math.floor(difficulty / 8);
+  const bits = difficulty % 8;
+  for (let counter = 0; Date.now() < until; counter += 64) {
+    const batch = Array.from({length: 64}, (_, i) => challenge + (counter + i));
+    const digests = await Promise.all(batch.map(value => crypto.subtle.digest('SHA-256', encoder.encode(value))));
+    const match = digests.findIndex(digest => {
+      const data = new Uint8Array(digest);
+      return data.slice(0, bytes).every(byte => byte === 0) && (bits === 0 || data[bytes] >> (8 - bits) === 0);
+    });
+    if (match >= 0) return batch[match];
+  }
+  throw failed;
+}
+
+async function passkey(purpose) {
+  const {to, answer} = await passkeyReply(purpose);
   if (to) return proceed(to);
   // A passkey that was found without an email comes back as a token to finish the sign-in with.
   if (answer.resident_key_token) {
@@ -148,10 +168,40 @@ async function authorize(extra) {
   return json('/auth/v1/oidc/authorize', {...base, pow, ...extra});
 }
 
+// Sign in with Google follows Rauthy's own steps: a one-time code that proves the visit is not a
+// script, then Rauthy gives the address on Google to go to. The secret half of the proof-key pair
+// stays in this browser (under the names Rauthy's own pages use) and is read back when Google sends
+// the person to Rauthy's callback page, which finishes the sign-in or says why it cannot.
+async function google() {
+  const verifier = toBase64Url(crypto.getRandomValues(new Uint8Array(64)));
+  const pkce_challenge = toBase64Url(await crypto.subtle.digest('SHA-256', encoder.encode(verifier)));
+  const challenge = await within(30000, signal => fetch('/auth/v1/pow', {method: 'POST', credentials: 'same-origin', signal}));
+  if (!challenge.ok) throw failed;
+  const pow = await solve(await challenge.text());
+  const wanted = {...base, provider_id: googleButton.dataset.provider, pkce_challenge, pow};
+  for (const name of Object.keys(wanted)) if (wanted[name] === '') delete wanted[name];
+  localStorage.setItem('pkce_verifier_upstream', verifier);
+  // The return page needs the same token and the way back to this page.
+  localStorage.setItem('lhd_csrf', csrf);
+  localStorage.setItem('lhd_signin_back', location.pathname + location.search);
+  const result = await json('/auth/v1/providers/login', wanted);
+  const to = result.headers.get('location');
+  if (result.status !== 202 || !to) throw failed;
+  localStorage.setItem('provider_token', await result.text());
+  const target = new URL(to, window.location.href);
+  if (target.protocol !== 'https:') throw failed;
+  window.location.assign(target.href);
+}
+
 const ready = (async () => {
   if (!base.client_id || !base.redirect_uri) throw failed;
   await start();
-})().then(() => { button.disabled = false; passkeyButton.disabled = false; status.textContent = ''; }, () => {
+})().then(() => {
+  button.disabled = false;
+  passkeyButton.disabled = false;
+  if (googleButton) googleButton.disabled = false;
+  status.textContent = '';
+}, () => {
   status.textContent = 'This app can’t sign you in right now. Go back to the app and try again.';
   throw failed;
 });
@@ -160,6 +210,7 @@ ready.catch(() => {});
 const busy = (on, message = '') => {
   button.disabled = on;
   passkeyButton.disabled = on;
+  if (googleButton) googleButton.disabled = on;
   status.textContent = message;
 };
 
@@ -221,6 +272,84 @@ passkeyButton.addEventListener('click', async () => {
       : error === timedOut ? slow : 'We couldn’t sign you in with a passkey. Try again, or use your email and password.');
   }
 });
+
+// Pressing Back from Google can bring this page back exactly as it was left, with everything locked.
+if (googleButton) window.addEventListener('pageshow', event => { if (event.persisted) busy(false); });
+
+if (googleButton) googleButton.addEventListener('click', async () => {
+  busy(true, 'Taking you to Google…');
+  try {
+    await ready;
+    await google();
+  } catch (error) {
+    busy(false, !csrf ? 'This app can’t sign you in right now. Go back to the app and try again.'
+      : error === timedOut ? slow : 'We couldn’t start Google sign-in. Try again, or use your email and password.');
+  }
+});
+`;
+
+// Where Google sends the person back to. Rauthy's own page for this address is replaced by ours. It
+// reads what the sign-in page kept in this browser, hands Google's answer to Rauthy and then goes on
+// like the sign-in page does. Rauthy decides who may sign in; this page only says what it answered.
+const providerCallbackPath = '/auth/v1/providers/callback';
+const providerScript = `${common}
+const status = document.querySelector('#provider-status');
+const back = document.querySelector('#provider-back');
+const backLink = document.querySelector('#provider-back-link');
+const query = new URLSearchParams(location.search);
+const kept = name => { try { return localStorage.getItem(name) ?? ''; } catch { return ''; } };
+const forget = () => { try { for (const name of ['pkce_verifier_upstream', 'provider_token', 'lhd_csrf']) localStorage.removeItem(name); } catch {} };
+
+// The way back is only ever one of this site's own sign-in addresses.
+const backPath = kept('lhd_signin_back');
+if (backPath.startsWith('/auth/v1/oidc/authorize?')) {
+  backLink.href = backPath;
+  appState = new URLSearchParams(backPath.slice(backPath.indexOf('?'))).get('state') ?? '';
+}
+
+function say(message) {
+  status.textContent = message;
+  status.dataset.state = 'error';
+  back.hidden = false;
+}
+
+async function finish() {
+  const problem = query.get('error');
+  if (problem) return say(problem === 'access_denied' ? 'Google sign-in was cancelled.' : 'Google couldn’t sign you in. Go back and try again.');
+  const state = query.get('state');
+  const code = query.get('code');
+  csrf = kept('lhd_csrf');
+  const pkce_verifier = kept('pkce_verifier_upstream');
+  const xsrf_token = kept('provider_token');
+  if (!state || !code || !csrf || !pkce_verifier || !xsrf_token) return say('This sign-in has expired. Go back and start again.');
+  const issuer = query.get('iss');
+  const result = await json('/auth/v1/providers/callback', {state, code, pkce_verifier, xsrf_token, ...(issuer ? {iss_atproto: issuer} : {})});
+  // These work once. Drop them as soon as Rauthy has seen them.
+  try { localStorage.removeItem('pkce_verifier_upstream'); localStorage.removeItem('provider_token'); } catch {}
+  if (result.status === 202) { forget(); return proceed(result.headers.get('location')); }
+  if (result.status === 204 || result.status === 205) { forget(); return window.location.assign('/account'); }
+  if (result.status === 200) {
+    const answer = await result.json();
+    if (answer.active_otps) { forget(); return say('This account asks for a code sent by email, which this page can’t take yet.'); }
+    status.textContent = 'Confirm with your passkey…';
+    const {to} = await passkeyReply({Login: answer.code});
+    if (!to) throw failed;
+    forget();
+    return proceed(to);
+  }
+  forget();
+  if (result.status === 403) return say('You already have a LeftHandDev account with this email. Sign in with your password or passkey instead.');
+  if (result.status === 404) return say('There is no LeftHandDev account for that Google account.');
+  if (result.status === 406) return say('This app needs a passkey. Sign in with your passkey instead.');
+  if (result.status === 429) return say('Too many tries. Wait a moment, then try again.');
+  if (result.status === 206) return say('The terms have changed and this page can’t show them yet. Sign in with your password or passkey instead.');
+  throw failed;
+}
+
+finish().catch(error => {
+  forget();
+  say(error === timedOut ? slow : 'Google sign-in didn’t work. Go back and try again, or use your email and password.');
+});
 `;
 
 const response = (body, status = 200, type = 'text/plain; charset=utf-8') =>
@@ -231,7 +360,18 @@ const withConnect = result => {
   return result;
 };
 
-const view = () => withConnect(page('Sign in', `
+// Google's own four-colour "G", drawn inline because the page may load images from this site only.
+const googleMark = '<svg viewBox="0 0 48 48" width="18" height="18" aria-hidden="true" focusable="false">' +
+  '<path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/>' +
+  '<path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/>' +
+  '<path fill="#FBBC05" d="M10.53 28.59c-.48-1.45-.76-2.99-.76-4.59s.27-3.14.76-4.59l-7.98-6.19C.92 16.46 0 20.12 0 24c0 3.88.92 7.54 2.56 10.78l7.97-6.19z"/>' +
+  '<path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/></svg>';
+
+const googleBlock = env => googleProviderId(env)
+  ? `<p><button id="google" type="button" class="provider" data-provider="${googleProviderId(env)}" disabled>${googleMark}<span>Sign in with Google</span></button></p>\n`
+  : '';
+
+const view = env => withConnect(page('Sign in', `
 <p>Use your LeftHandDev account. One sign-in works across every app.</p>
 <form id="signin" method="post" action="javascript:void(0)">
 <label for="email">Email address</label>
@@ -241,10 +381,16 @@ const view = () => withConnect(page('Sign in', `
 <small id="password-hint">Using a passkey? Leave this empty and press Sign in.</small>
 <button disabled>Sign in</button></form>
 <p><button id="passkey" type="button" class="quiet" disabled>Sign in with a passkey</button></p>
-<p id="signin-status" role="status" aria-live="polite"></p>
+${googleBlock(env)}<p id="signin-status" role="status" aria-live="polite"></p>
 <p><a href="/signup/forgot">Forgot password?</a></p>
 <noscript>Enable JavaScript to sign in.</noscript>
 <script src="/signin/app.js" defer></script>`, 200, '<nav aria-label="Account"><a href="https://lefthanddev.com/signup/">Create an account</a></nav>'));
+
+const providerView = () => withConnect(page('Signing you in', `
+<p id="provider-status" role="status" aria-live="polite">Finishing your sign-in…</p>
+<p id="provider-back" hidden><a id="provider-back-link" href="/account">Back to sign in</a></p>
+<noscript>Enable JavaScript to sign in.</noscript>
+<script src="/signin/provider.js" defer></script>`, 200, '<nav aria-label="Account"><a href="https://lefthanddev.com/signup/">Create an account</a></nav>'));
 
 const unavailable = () => page('Sign in is unavailable', '<p>Go back to the app and try again in a moment.</p>', 400);
 
@@ -305,13 +451,15 @@ export async function handleSignin(request, env, original) {
   const { pathname } = url;
   if (pathname === '/signin/app.js') return response(script, 200, 'text/javascript; charset=utf-8');
   if (pathname === '/signin/logout.js') return response(logoutScript, 200, 'text/javascript; charset=utf-8');
+  if (pathname === '/signin/provider.js') return response(providerScript, 200, 'text/javascript; charset=utf-8');
   if (pathname === '/account') return accountView();
   if (pathname === '/account/app.js') return response(accountScript, 200, 'text/javascript; charset=utf-8');
   if (pathname === '/signin/signed-out') return signedOutView();
   if (pathname === logoutPath && isNavigation(request)) return logoutView();
+  if (pathname === providerCallbackPath && isNavigation(request)) return providerView();
   if (rawPages.has(pathname) && isNavigation(request)) return redirect('/account');
   if (pathname === authorizePath && isNavigation(request)) {
-    return ['client_id', 'redirect_uri'].every(name => url.searchParams.get(name)) ? view() : unavailable();
+    return ['client_id', 'redirect_uri'].every(name => url.searchParams.get(name)) ? view(env) : unavailable();
   }
   return null;
 }
