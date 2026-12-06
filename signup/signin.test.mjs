@@ -170,6 +170,7 @@ async function signInPage({ routes = {}, email = '', password = '', action = 'su
   const termsText = element();
   const termsAccept = element({ disabled: true, hidden: false });
   const termsDecline = element({ disabled: true, hidden: false });
+  const termsLater = element({ disabled: true, hidden: true });
   const termsStatus = element({ dataset: {} });
   const reloaded = [];
   const replaced = [];
@@ -179,8 +180,8 @@ async function signInPage({ routes = {}, email = '', password = '', action = 'su
   const googleButton = google ? element({ disabled: true, dataset: { provider: googleId } }) : undefined;
   const document = { querySelector: selector => ({ '#signin': form, '#signin-status': status, '#passkey': passkey, '#google': googleButton, '#signin-continue': continueBox, '#signin-ui': signinUi,
     '#signin-consent': consentBox, '#consent-text': consentText, '#consent-continue': consentButton, '#consent-other': consentOther,
-    '#terms-step': termsBox, '#terms-text': termsText, '#terms-accept': termsAccept, '#terms-decline': termsDecline, '#terms-status': termsStatus })[selector] };
-  const termsPage = { termsBox, termsText, termsAccept, termsDecline, termsStatus };
+    '#terms-step': termsBox, '#terms-text': termsText, '#terms-accept': termsAccept, '#terms-decline': termsDecline, '#terms-later': termsLater, '#terms-status': termsStatus })[selector] };
+  const termsPage = { termsBox, termsText, termsAccept, termsDecline, termsLater, termsStatus };
   const href = 'https://login.example/auth/v1/oidc/authorize?' + (appQuery ?? 'client_id=rashio&redirect_uri=https%3A%2F%2Frashio.app%2Fcb&state=s&nonce=n&code_challenge=x&code_challenge_method=S256&scope=openid+email');
   const url = new URL(href);
   const location = { pathname: url.pathname, search: url.search, href };
@@ -716,10 +717,11 @@ async function returnPage({ search = returnQuery, store = kept(), routes = {}, f
   const termsText = element();
   const termsAccept = element({ disabled: true, hidden: false, listeners: {}, addEventListener(type, fn) { this.listeners[type] = fn; } });
   const termsDecline = element({ disabled: true, hidden: false, listeners: {}, addEventListener(type, fn) { this.listeners[type] = fn; } });
+  const termsLater = element({ disabled: true, hidden: true, listeners: {}, addEventListener(type, fn) { this.listeners[type] = fn; } });
   const termsStatus = element();
   const localStorage = { getItem: name => store[name] ?? null, setItem: (name, value) => { store[name] = value; }, removeItem: name => { delete store[name]; } };
   const document = { querySelector: selector => ({ '#provider-status': status, '#provider-back': back, '#provider-back-link': link,
-    '#terms-step': termsBox, '#terms-text': termsText, '#terms-accept': termsAccept, '#terms-decline': termsDecline, '#terms-status': termsStatus })[selector] };
+    '#terms-step': termsBox, '#terms-text': termsText, '#terms-accept': termsAccept, '#terms-decline': termsDecline, '#terms-later': termsLater, '#terms-status': termsStatus })[selector] };
   const href = login + callbackPath + search;
   const url = new URL(href);
   const location = { pathname: url.pathname, search: url.search, href };
@@ -862,7 +864,7 @@ const tosPath = '/auth/v1/tos/latest';
 const acceptPath = '/auth/v1/tos/accept';
 const logoutPathApi = '/auth/v1/oidc/logout';
 const tosText = 'I’m 13 or older, and I agree to the LeftHandDev Terms and Privacy Policy. <b>not markup</b>';
-const needsTerms = (code = 'await-1') => new Response(JSON.stringify({ tos_await_code: code, force_accept: true }), { status: 206, headers: { 'Content-Type': 'application/json', 'x-csrf-token': 'csrf-after-sign-in-0123456789' } });
+const needsTerms = (code = 'await-1') => new Response(JSON.stringify({ tos_await_code: code }), { status: 206, headers: { 'Content-Type': 'application/json', 'x-csrf-token': 'csrf-after-sign-in-0123456789' } });
 const latestTerms = () => json({ ts: 1765000000, is_html: false, content: tosText });
 const termsRoutes = (extra = {}) => ({ [tosPath]: latestTerms, [acceptPath]: () => accepted(), [logoutPathApi]: () => new Response(null, { status: 302 }), ...extra });
 const settle = async page => { for (let waited = 0; page.termsAccept.disabled && page.termsStatus.dataset.state !== 'error' && waited < 2000; waited += 10) await new Promise(resolve => setTimeout(resolve, 10)); };
@@ -986,4 +988,38 @@ test('both pages carry the terms step markup, hidden until Rauthy asks, with lin
     assert.doesNotMatch(script, /terms have changed/, 'the old dead end is gone');
     assert.doesNotMatch(script, /termsText\.innerHTML|text\.innerHTML/, 'the terms are never set as markup');
   }
+});
+
+test('prompt=none with terms still to accept shows no screen: the app is told interaction_required', async () => {
+  const page = await signInPage({ appQuery: 'client_id=rashio&redirect_uri=https%3A%2F%2Frashio.app%2Fcb&state=s&prompt=none', loginAction: 'Refresh', leaves: true,
+    routes: termsRoutes({ '/auth/v1/oidc/authorize/refresh': () => needsTerms() }) });
+  assert.equal(page.assigned.length, 1);
+  const target = new URL(page.assigned[0]);
+  assert.equal(target.origin + target.pathname, 'https://rashio.app/cb');
+  assert.equal(target.searchParams.get('error'), 'interaction_required');
+  assert.equal(target.searchParams.get('state'), 's');
+  assert.ok(!page.calls.some(call => call.path === tosPath), 'the terms are not even fetched');
+});
+
+test('a terms version with a grace date offers "Not now", which Rauthy lets pass; the normal version never does', async () => {
+  const normal = await signInPage({ email: 'a@example.com', password: 'pw', terms: true, routes: termsRoutes({ [authorizePath]: () => needsTerms() }) });
+  await settle(normal);
+  assert.equal(normal.termsLater.hidden, true, 'no grace date: no way to put it off');
+  const graceTerms = () => json({ ts: 1765000000, is_html: false, content: tosText, opt_until: Math.floor(Date.now() / 1000) + 86400 });
+  const grace = await signInPage({ email: 'a@example.com', password: 'pw', terms: true,
+    routes: termsRoutes({ [authorizePath]: () => needsTerms('await-g'), [tosPath]: graceTerms, '/auth/v1/tos/deny': () => accepted() }) });
+  await settle(grace);
+  assert.equal(grace.termsLater.hidden, false);
+  await press(grace, 'termsLater');
+  assert.deepEqual(grace.calls.find(call => call.path === '/auth/v1/tos/deny').body, { tos_ts: 1765000000, accept_code: 'await-g' });
+  assert.ok(!grace.calls.some(call => call.path === acceptPath));
+  assert.deepEqual(grace.assigned, [redirectTo]);
+  const forced = await signInPage({ email: 'a@example.com', password: 'pw', terms: true,
+    routes: termsRoutes({ [authorizePath]: () => new Response(JSON.stringify({ tos_await_code: 'x', force_accept: true }), { status: 206 }), [tosPath]: graceTerms }) });
+  await settle(forced);
+  assert.equal(forced.termsLater.hidden, true, 'Rauthy says this person must accept: no "Not now"');
+  const expired = await signInPage({ email: 'a@example.com', password: 'pw', terms: true,
+    routes: termsRoutes({ [authorizePath]: () => needsTerms(), [tosPath]: () => json({ ts: 1, is_html: false, content: tosText, opt_until: 1000 }) }) });
+  await settle(expired);
+  assert.equal(expired.termsLater.hidden, true, 'a grace date in the past offers nothing');
 });

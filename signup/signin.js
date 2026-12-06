@@ -119,20 +119,24 @@ async function termsStep(result) {
   const text = document.querySelector('#terms-text');
   const agree = document.querySelector('#terms-accept');
   const decline = document.querySelector('#terms-decline');
+  const later = document.querySelector('#terms-later');
   const note = document.querySelector('#terms-status');
   for (const selector of termsShown) { const node = document.querySelector(selector); if (node) node.hidden = true; }
   box.hidden = false;
   const stop = message => {
     agree.hidden = true;
     decline.hidden = true;
+    later.hidden = true;
     note.textContent = message;
     note.dataset.state = 'error';
   };
   let code = '';
   let tos = null;
+  let forced = false;
   try {
     const answer = await result.json().catch(() => ({}));
     code = typeof answer.tos_await_code === 'string' ? answer.tos_await_code : '';
+    forced = answer.force_accept === true;
     const token = result.headers.get('x-csrf-token');
     if (token) csrf = token;
     const latest = await within(15000, signal => fetch('/auth/v1/tos/latest', {credentials: 'same-origin', headers: {Accept: 'application/json'}, signal}));
@@ -140,19 +144,25 @@ async function termsStep(result) {
   } catch {}
   if (!code || !tos || !Number.isFinite(tos.ts)) return stop('The terms couldn’t be shown. Go back to the app and sign in again.');
   text.textContent = String(tos.content ?? '');
+  // Only a terms version with a grace date lets people put it off (Rauthy's opt_until). The normal version has
+  // none, so "Not now" never shows; posting one with a grace date is the way to ease the step off in a hurry.
+  later.hidden = !(Number(tos.opt_until) > Date.now() / 1000 && !forced);
   agree.disabled = false;
   decline.disabled = false;
+  later.disabled = false;
   if (agree.focus) agree.focus();
-  const yes = await new Promise(resolve => {
-    agree.addEventListener('click', () => resolve(true));
-    decline.addEventListener('click', () => resolve(false));
+  const choice = await new Promise(resolve => {
+    agree.addEventListener('click', () => resolve('accept'));
+    decline.addEventListener('click', () => resolve('decline'));
+    later.addEventListener('click', () => resolve('deny'));
   });
   agree.disabled = true;
   decline.disabled = true;
-  if (yes) {
+  later.disabled = true;
+  if (choice !== 'decline') {
     note.textContent = 'Saving…';
     try {
-      const done = await json('/auth/v1/tos/accept', {tos_ts: tos.ts, accept_code: code});
+      const done = await json('/auth/v1/tos/' + choice, {tos_ts: tos.ts, accept_code: code});
       const to = done.headers.get('location');
       if (done.status === 202 && to) return proceed(to);
       if (done.status === 205) return window.location.assign('/account');
@@ -167,6 +177,7 @@ async function termsStep(result) {
   text.textContent = 'LeftHandDev accounts are for people 13 and older. If you’re a student under 13, your teacher can give you a class code to join the class app instead.';
   agree.hidden = true;
   decline.hidden = true;
+  later.hidden = true;
   note.textContent = 'You’ve been signed out.';
 }
 `;
@@ -243,7 +254,12 @@ async function continueNow() {
   const body = {...base};
   for (const name of Object.keys(body)) if (body[name] === '') delete body[name];
   const result = await json('/auth/v1/oidc/authorize/refresh', body);
-  if (result.status === 206) { await termsStep(result); return true; }
+  if (result.status === 206) {
+    // prompt=none may never show a screen: tell the app the person has to answer something first.
+    if (wantsNoForm) { backToApp('interaction_required'); return true; }
+    await termsStep(result);
+    return true;
+  }
   const to = result.status === 202 ? result.headers.get('location') : '';
   if (!to) return false;
   proceed(to, true);
@@ -595,6 +611,7 @@ ${googleBlock(env)}<p id="signin-status" role="status" aria-live="polite"></p>
 <p>Read the <a href="https://lefthanddev.com/terms">Terms</a> and the <a href="https://lefthanddev.com/privacy">Privacy Policy</a>.</p>
 <p><button id="terms-accept" type="button" disabled>I’m 13 or older, and I agree</button></p>
 <p><button id="terms-decline" type="button" class="quiet" disabled>I’m under 13</button></p>
+<p><button id="terms-later" type="button" class="quiet" disabled hidden>Not now</button></p>
 <p id="terms-status" role="status" aria-live="polite"></p>
 </div>
 <noscript>Enable JavaScript to sign in.</noscript>
@@ -609,6 +626,7 @@ const providerView = () => withConnect(page('Signing you in', `
 <p>Read the <a href="https://lefthanddev.com/terms">Terms</a> and the <a href="https://lefthanddev.com/privacy">Privacy Policy</a>.</p>
 <p><button id="terms-accept" type="button" disabled>I’m 13 or older, and I agree</button></p>
 <p><button id="terms-decline" type="button" class="quiet" disabled>I’m under 13</button></p>
+<p><button id="terms-later" type="button" class="quiet" disabled hidden>Not now</button></p>
 <p id="terms-status" role="status" aria-live="polite"></p>
 </div>
 <noscript>Enable JavaScript to sign in.</noscript>
