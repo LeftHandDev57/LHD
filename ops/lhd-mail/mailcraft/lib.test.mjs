@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  cleanCredentialId, cleanDescription, confirmMailbox, decorateUpstream, loadConfig, profileAllowed, securityHeaders,
+  cleanCredentialId, cleanDescription, confirmMailbox, decorateUpstream, loadConfig, profileAllowed, securityHeaders, switcherMarkup,
 } from './lib.mjs';
 
 const env = {
@@ -125,4 +125,21 @@ const wasm = await init({ module_or_path: './mailcraft-web-abc_bg.wasm' });
   const changed = page.replace("init({ module_or_path: './mailcraft-web-abc_bg.wasm' })", 'init()');
   assert.deepEqual(decorateUpstream(changed, 43633101), { markup: changed, decorated: false });
   assert.equal(decorateUpstream(page, 0).decorated, false);
+});
+
+test('the app switcher is only loaded as a pinned release with its hash', () => {
+  const hash = 'sha384-' + 'A'.repeat(64);
+  assert.equal(config.switcher, null);
+  assert.deepEqual(switcherMarkup(config, 'n', 'ada@lefthanddev.com'), { tag: '', placeholder: '' });
+  const pinned = loadConfig({ ...env, MAIL_SWITCHER_SRC: 'https://lefthanddev.com/switcher/v1.2.0.js', MAIL_SWITCHER_INTEGRITY: hash });
+  const { tag, placeholder } = switcherMarkup(pinned, 'n0nce', 'ada@lefthanddev.com');
+  assert.match(tag, /^<script nonce="n0nce" src="https:\/\/lefthanddev\.com\/switcher\/v1\.2\.0\.js" integrity="sha384-A{64}" crossorigin="anonymous" defer><\/script>$/);
+  assert.match(placeholder, /data-lhd-switcher data-current="mail" data-email="ada@lefthanddev\.com" data-signout/);
+  for (const src of ['https://lefthanddev.com/switcher/v1.js', 'https://lefthanddev.com/switcher/latest.js', 'http://lefthanddev.com/switcher/v1.2.0.js',
+                     'https://evil.example/switcher/v1.2.0.js', 'https://lefthanddev.com/switcher/v1.2.0.js?x']) {
+    assert.throws(() => loadConfig({ ...env, MAIL_SWITCHER_SRC: src, MAIL_SWITCHER_INTEGRITY: hash }), /pinned release/, src);
+  }
+  assert.throws(() => loadConfig({ ...env, MAIL_SWITCHER_SRC: 'https://lefthanddev.com/switcher/v1.2.0.js' }), /sha384/);
+  assert.throws(() => loadConfig({ ...env, MAIL_SWITCHER_SRC: 'https://lefthanddev.com/switcher/v1.2.0.js', MAIL_SWITCHER_INTEGRITY: 'sha256-abc' }), /sha384/);
+  assert.match(switcherMarkup(pinned, 'n', '"><script>').placeholder, /data-email="&quot;&gt;&lt;script&gt;"/);
 });

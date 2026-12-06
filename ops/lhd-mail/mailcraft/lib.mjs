@@ -22,6 +22,28 @@ function origin(value, development, name) {
   return url.origin;
 }
 
+// The shared LeftHandDev app switcher, pinned: a frozen release file plus its sha384, never the floating
+// v1.js. Any script on these pages can ask for the person's mail token, so a change on lefthanddev.com must
+// never reach mail silently; the browser refuses the file if its bytes do not match the hash.
+function switcherSettings(env) {
+  const src = env.MAIL_SWITCHER_SRC ?? '';
+  const integrity = env.MAIL_SWITCHER_INTEGRITY ?? '';
+  if (!src && !integrity) return null;
+  if (!/^https:\/\/lefthanddev\.com\/switcher\/v1\.\d+\.\d+\.js$/.test(src)) {
+    throw new Error('MAIL_SWITCHER_SRC must be a pinned release such as https://lefthanddev.com/switcher/v1.2.0.js.');
+  }
+  if (!/^sha384-[A-Za-z0-9+/]{64}$/.test(integrity)) throw new Error('MAIL_SWITCHER_INTEGRITY must be a sha384 hash.');
+  return { src, integrity };
+}
+
+export function switcherMarkup(config, nonce, email) {
+  if (!config.switcher) return { tag: '', placeholder: '' };
+  return {
+    tag: `<script nonce="${nonce}" src="${escapeHtml(config.switcher.src)}" integrity="${escapeHtml(config.switcher.integrity)}" crossorigin="anonymous" defer></script>`,
+    placeholder: `<div data-lhd-switcher data-current="mail" data-email="${escapeHtml(email)}" data-signout></div>`,
+  };
+}
+
 // Every setting comes from the environment so the same code serves the pilot and production.
 export function loadConfig(env) {
   const missing = REQUIRED.filter(name => !env[name]);
@@ -44,6 +66,7 @@ export function loadConfig(env) {
     domain: env.MAIL_DOMAIN,
     title: env.MAIL_TITLE || 'LeftHandDev Mail',
     clientHost: env.MAIL_CLIENT_HOST || new URL(env.MAIL_JMAP_SESSION).hostname,
+    switcher: switcherSettings(env),
     secret: env.MAIL_OIDC_SECRET || '',
     frameAncestors,
     sendingAll: sending === '*',

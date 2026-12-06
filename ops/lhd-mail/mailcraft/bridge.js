@@ -30,6 +30,10 @@
       location.replace('/');
     }
   });
+  document.addEventListener('lhd-switcher:signout', (event) => {
+    event.preventDefault();
+    document.querySelector('#lhd-sign-out').requestSubmit();
+  });
   addEventListener('pageshow', (event) => {
     if (event.persisted) location.reload();
   });

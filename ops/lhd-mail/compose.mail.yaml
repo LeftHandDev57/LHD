@@ -16,6 +16,9 @@ services:
       MAIL_FRAME_ANCESTORS: https://drive.lefthanddev.com
       MAIL_SENDING_ACCOUNTS: "*"
       MAIL_CLIENT_HOST: smtp.lefthanddev.com
+      # Pinned app switcher release (frozen file + sha384); change both together to upgrade.
+      MAIL_SWITCHER_SRC: https://lefthanddev.com/switcher/v1.2.0.js
+      MAIL_SWITCHER_INTEGRITY: sha384-BGPZYCJQP8sd6eJj7j3YH6PyxbsfNgLGuf8BPPwgGQA1qS/zHlIqtkwx7B1AFSZB
       MAIL_OIDC_SECRET: ${MAIL_OIDC_SECRET:-}
     ports:
       - "127.0.0.1:${MAIL_WEBMAIL_PORT:-18744}:3000"

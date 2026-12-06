@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import * as oidc from 'openid-client';
 import {
   MAX_APP_PASSWORDS, cleanCredentialId, cleanDescription, confirmMailbox, decorateUpstream, escapeHtml, loadConfig, securityHeaders,
+  switcherMarkup,
 } from './lib.mjs';
 
 const settings = loadConfig(process.env);
@@ -296,16 +297,22 @@ document.querySelector('#create').addEventListener('submit', async event => {
   } catch (e) { say(e.message); }
 });
 document.querySelector('#hide').addEventListener('click', () => { shown.hidden = true; shown.querySelector('.secret').textContent = ''; });
-refreshList().catch(e => say(e.message));`;
+refreshList().catch(e => say(e.message));
+document.addEventListener('lhd-switcher:signout', async event => {
+  event.preventDefault();
+  await fetch('/auth/sign-out', { method: 'POST', headers: { 'X-MailCraft-Session': binding } }).catch(() => {});
+  location.replace('/');
+});`;
 
 function appsPage(res, session) {
   const nonce = id();
+  const switcher = switcherMarkup(settings, nonce, session.email);
   const host = clientHost;
   html(res, nonce, 200, `<!DOCTYPE html><html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>Mail apps · ${escapeHtml(title)}</title>
 <style>${baseStyle}</style>
 <main data-binding="${escapeHtml(session.binding)}">
-<nav><a href="/?empty">Mail</a><strong>Mail apps</strong></nav>
+<nav><a href="/?empty">Mail</a><strong>Mail apps</strong>${switcher.placeholder}</nav>
 <h1>Mail apps</h1>
 <p>Phone and desktop mail apps (Apple Mail, Outlook, Thunderbird) cannot use your LeftHandDev sign-in. Make an app password for each one instead. Your LeftHandDev password does not work there.</p>
 <form id="create"><label>Name this app password (for example, "Phone")<input maxlength="64" required></label><p><button>Make an app password</button></p></form>
@@ -318,7 +325,7 @@ function appsPage(res, session) {
 <ul><li>Username: <code>${escapeHtml(session.email)}</code></li>
 <li>Incoming (IMAP): <code>${escapeHtml(host)}</code>, port 993, SSL/TLS</li>
 <li>Outgoing (SMTP): <code>${escapeHtml(host)}</code>, port 465, SSL/TLS</li></ul>
-</main><script nonce="${nonce}">${appsScript}</script></html>`);
+</main><script nonce="${nonce}">${appsScript}</script>${switcher.tag}</html>`);
 }
 
 const directory = process.env.MAIL_DIST ?? new URL('./dist/', import.meta.url).pathname;
@@ -340,6 +347,7 @@ const progress = await readFile(new URL('./progress.js', import.meta.url), 'utf8
 
 function mailPage(res, session) {
   const nonce = id();
+  const switcher = switcherMarkup(settings, nonce, session.email);
   const account = JSON.stringify({
     email: session.email, session: jmap.href, bearer: true, name: title,
     binding: session.binding,
@@ -351,9 +359,10 @@ function mailPage(res, session) {
 #mailcraft_canvas, #mailcraft_loading { inset: 42px 0 0; height: calc(100% - 42px); }
 </style></head>`)
     .replace('<body>', `<body><header id="lhd-mail-header"><strong>${escapeHtml(title)}</strong>
-<nav><a href="/apps">Mail apps</a><form id="lhd-sign-out" method="post" action="/auth/sign-out"><button>Sign out</button></form></nav></header>
+<nav><a href="/apps">Mail apps</a><form id="lhd-sign-out" method="post" action="/auth/sign-out"><button>Sign out</button></form>${switcher.placeholder}</nav></header>
 <script>const hostedMailbox = ${account};\n${bridge}\n${progress}</script>`)
-    .replaceAll('<script', `<script nonce="${nonce}"`);
+    .replaceAll('<script', `<script nonce="${nonce}"`)
+    .replace('</body>', `${switcher.tag}</body>`);
   // The hosted account is installed before Trunk's module starts WASM.
   html(res, nonce, 200, markup);
 }
