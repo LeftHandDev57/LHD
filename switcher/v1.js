@@ -229,7 +229,7 @@
     '*,*::before,*::after{box-sizing:border-box}',
     '[hidden]{display:none!important}',
     '.sr{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}',
-    'button,a{font:inherit;color:inherit}',
+    'button,a{font:inherit;color:inherit;touch-action:manipulation;-webkit-tap-highlight-color:transparent}',
     ':focus-visible{outline:2px solid var(--lhd-sw-accent,currentColor);outline-offset:2px}',
     '.trigger{display:inline-grid;place-items:center;width:var(--lhd-sw-size,2.5rem);height:var(--lhd-sw-size,2.5rem);padding:0;margin:0;border:0;border-radius:50%;background:transparent;cursor:pointer}',
     '.trigger:hover,.trigger[aria-expanded=true]{background:rgba(127,127,127,.16);background:var(--lhd-sw-hover,color-mix(in srgb,currentColor 12%,transparent))}',
@@ -417,13 +417,13 @@
         var hid = id + '-g-' + g[0];
         sections.push(el('h3', { id: hid, text: g[1] }));
         sections.push(el('ul', { class: 'grid', 'aria-labelledby': hid }, items.map(function (a) {
-          var mark = el('span', { class: 'mark', 'aria-hidden': 'true', text: a.mark });
+          var mark = el('span', { class: 'mark', 'aria-hidden': 'true', translate: 'no', text: a.mark });
           mark.style.background = a.color;
           return el('li', null, [el('a', {
             class: 'tile', href: a.url, title: a.description ? a.name + ': ' + a.description : a.name,
             'aria-label': a.short && a.short !== a.name ? a.name : null,
             'aria-current': a.id === o.current ? 'page' : null
-          }, [mark, el('span', { class: 'name', text: a.short || a.name })])]);
+          }, [mark, el('span', { class: 'name', translate: 'no', text: a.short || a.name })])]);
         })));
       });
       var panel = el('div', { class: 'panel' }, [el('h2', { id: id + '-apps-h', text: 'LeftHandDev apps' })]

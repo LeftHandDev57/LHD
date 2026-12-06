@@ -39,9 +39,12 @@ await new Promise((r) => server.listen(0, '127.0.0.1', r));
 const ORIGIN = `http://127.0.0.1:${server.address().port}`;
 const DEMO = `${ORIGIN}/switcher/demo.html`;
 
-const { chromium } = await playwright();
-// Playwright's own Chromium if it is downloaded, else the installed Google Chrome.
-const browser = await chromium.launch().catch(() => chromium.launch({ channel: 'chrome' }));
+const pw = await playwright();
+// SWITCHER_BROWSER=firefox|webkit to try another engine. Chromium falls back to the installed Google Chrome.
+const engine = process.env.SWITCHER_BROWSER || 'chromium';
+const browser = engine === 'chromium'
+  ? await pw.chromium.launch().catch(() => pw.chromium.launch({ channel: 'chrome' }))
+  : await pw[engine].launch();
 let failures = 0;
 async function check(name, fn) {
   try { await fn(); console.log(`ok - ${name}`); } catch (e) { failures++; console.log(`not ok - ${name}\n  ${e.message.split('\n').join('\n  ')}`); }
