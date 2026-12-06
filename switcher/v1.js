@@ -43,7 +43,7 @@
       "id": "mail",
       "name": "LeftHandDev Mail",
       "short": "Mail",
-      "url": "https://pilot-mail.lefthanddev.com/",
+      "url": "https://mail.lefthanddev.com/",
       "group": "workspace",
       "mark": "M",
       "color": "#1d4f91",
