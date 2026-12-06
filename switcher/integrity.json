@@ -1,0 +1,9 @@
+{
+  "latest": "1.0.0",
+  "releases": {
+    "1.0.0": {
+      "file": "v1.0.0.js",
+      "integrity": "sha384-jDiV0vOTiOGBzO0L0a/Asq1EmrtniaSwyy1OjiNDeSresC1q2fXC7BF0IZB6e6/J"
+    }
+  }
+}

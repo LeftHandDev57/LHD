@@ -234,6 +234,22 @@ try {
     await context.close();
   });
 
+  await check('a pinned release loads with its integrity hash and is refused with a wrong one', async () => {
+    const { readFile } = await import('node:fs/promises');
+    const data = JSON.parse(await readFile(join(ROOT, 'switcher/integrity.json'), 'utf8'));
+    const r = data.releases[data.latest];
+    const { context, page } = await openDemo();
+    const load = (integrity) => page.evaluate(([src, integrity]) => new Promise((done) => {
+      const s = document.createElement('script');
+      s.src = src; s.integrity = integrity; s.crossOrigin = 'anonymous';
+      s.onload = () => done('loaded'); s.onerror = () => done('refused');
+      document.head.appendChild(s);
+    }), [`/switcher/${r.file}`, integrity]);
+    assert.equal(await load(r.integrity), 'loaded');
+    assert.equal(await load('sha384-' + 'A'.repeat(64)), 'refused');
+    await context.close();
+  });
+
   for (const theme of ['light', 'dark']) {
     await check(`phone width (360px, ${theme}): panels fit the screen, no sideways scroll`, async () => {
       const { context, page } = await openDemo({ width: 360, height: 740, theme });

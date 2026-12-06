@@ -94,9 +94,23 @@ addresses are shown.
 
 ## Versions
 
-`v1.js` keeps working for every app that embeds it. Additions that do not break
-an existing embed go into `v1.js`; anything that would break one ships as `v2.js`
-beside it.
+`v1.js` is the moving copy: changes that do not break an existing embed land there, and
+every app that embeds it gets them. Anything that would break an embed ships as `v2.js`.
+
+Pages that must not change without a deliberate update (the mail app: any script there
+can reach the person's mail token) pin an immutable release with Subresource Integrity:
+
+```html
+<script src="https://lefthanddev.com/switcher/v1.0.0.js"
+        integrity="sha384-..." crossorigin="anonymous" defer></script>
+```
+
+Each release `v1.<minor>.<patch>.js` is a frozen copy of `v1.js`, never edited after
+it is published. Its hash is listed in `https://lefthanddev.com/switcher/integrity.json`
+(`latest` plus every release). Cut one with `node switcher/tools/release.mjs 1.0.1`,
+which refuses to overwrite a release; the tests fail if a released file no longer
+matches its recorded hash. Because the app list is built into the script, a pinned
+page sees list changes only when it moves to a newer release.
 
 ## Tests
 

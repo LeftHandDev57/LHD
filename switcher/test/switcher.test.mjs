@@ -141,3 +141,16 @@ test('no links to pages that are not published yet', () => {
   // /privacy and /terms are held for the owner's review; nothing live may link to them.
   assert.doesNotMatch(source, /lefthanddev\.com\/(privacy|terms)/);
 });
+
+test('pinned releases are immutable: each file matches its recorded sha384', async () => {
+  const { readdirSync } = await import('node:fs');
+  const { DIR, readIntegrity, sri, fileFor } = await import('../tools/release.mjs');
+  const data = readIntegrity();
+  assert.ok(data.latest && data.releases[data.latest], 'integrity.json names its latest release');
+  for (const [version, r] of Object.entries(data.releases)) {
+    assert.equal(r.file, fileFor(version));
+    assert.equal(sri(readFileSync(DIR + r.file)), r.integrity, `${r.file} was changed after release; cut a new version instead`);
+  }
+  const listed = new Set(Object.values(data.releases).map((r) => r.file));
+  for (const f of readdirSync(DIR).filter((f) => /^v1\.\d+\.\d+\.js$/.test(f))) assert.ok(listed.has(f), `${f} is not in integrity.json`);
+});
