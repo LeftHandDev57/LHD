@@ -149,6 +149,7 @@ try {
     assert.equal(await panel.locator('.who p').textContent(), 'ada@example.com');
     assert.equal(await panel.locator('a.manage').getAttribute('href'), 'https://login.lefthanddev.com/account');
     assert.equal(await panel.locator('a.manage').textContent(), 'Manage your LeftHandDev account');
+    assert.deepEqual(await panel.locator('.legal a').evaluateAll((as) => as.map((a) => [a.textContent, a.href])), [['Privacy', 'https://lefthanddev.com/privacy'], ['Terms', 'https://lefthanddev.com/terms']]);
     await panel.locator('button.out').click();
     await page.waitForTimeout(50);
     assert.match(await page.locator('#log').textContent(), /sign-out event/);

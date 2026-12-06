@@ -137,9 +137,10 @@ test('the script adds no <style> element or style attribute on the main path', (
   assert.match(source, /adoptedStyleSheets/);
 });
 
-test('no links to pages that are not published yet', () => {
-  // /privacy and /terms are held for the owner's review; nothing live may link to them.
-  assert.doesNotMatch(source, /lefthanddev\.com\/(privacy|terms)/);
+test('the account menu links the published Privacy and Terms pages', () => {
+  // Live since LHD main 225e8b7 (2026-12-06); they were held before that.
+  assert.match(source, /PRIVACY_URL = 'https:\/\/lefthanddev\.com\/privacy'/);
+  assert.match(source, /TERMS_URL = 'https:\/\/lefthanddev\.com\/terms'/);
 });
 
 test('pinned releases are immutable: each file matches its recorded sha384', async () => {
