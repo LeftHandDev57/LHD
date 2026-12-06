@@ -131,6 +131,12 @@ const prompts = (query.get('prompt') ?? '').split(/\\s+/).filter(Boolean);
 const wantsNoForm = prompts.includes('none');
 const continueBox = document.querySelector('#signin-continue');
 const signinUi = document.querySelector('#signin-ui');
+// For prompt=consent: Rauthy never continues a session on its own there, it wants a click.
+const consentBox = document.querySelector('#signin-consent');
+const consentText = document.querySelector('#consent-text');
+const consentButton = document.querySelector('#consent-continue');
+const consentOther = document.querySelector('#consent-other');
+const askedForConsent = prompts.includes('consent') && !prompts.includes('login') && !wantsNoForm;
 // What Rauthy says about this visit: 'Refresh' means a valid session already exists.
 let action = 'None';
 // Rauthy starts the session and hands out its CSRF token when the authorize address is visited.
@@ -170,15 +176,40 @@ const sameClient = 'lhd_continue_' + base.client_id;
 const recentContinues = () => {
   try { return JSON.parse(sessionStorage.getItem(sameClient) ?? '[]').filter(at => Date.now() - at < 30000); } catch { return []; }
 };
-async function continueSignedIn() {
-  if (action !== 'Refresh' || recentContinues().length >= 3) return false;
-  try { sessionStorage.setItem(sameClient, JSON.stringify([...recentContinues(), Date.now()])); } catch {}
+async function continueNow() {
   const body = {...base};
   for (const name of Object.keys(body)) if (body[name] === '') delete body[name];
   const result = await json('/auth/v1/oidc/authorize/refresh', body);
   const to = result.status === 202 ? result.headers.get('location') : '';
   if (!to) return false;
   proceed(to, true);
+  return true;
+}
+async function continueSignedIn() {
+  if (action !== 'Refresh' || recentContinues().length >= 3) return false;
+  try { sessionStorage.setItem(sameClient, JSON.stringify([...recentContinues(), Date.now()])); } catch {}
+  return continueNow();
+}
+
+// prompt=consent with a signed-in person: ask with one button instead of a password form. The page asks
+// Rauthy who is signed in (the same two calls the account page makes) and only offers the button for a
+// session that is fully signed in. Nothing happens until the person presses it.
+async function offerContinue() {
+  const info = await within(15000, signal => fetch('/auth/v1/oidc/sessioninfo', {credentials: 'same-origin', signal}));
+  if (!info.ok) return false;
+  const session = await info.json();
+  if (session.state !== 'Auth' || !session.user_id) return false;
+  let who = '';
+  try {
+    const user = await within(15000, signal => fetch('/auth/v1/users/' + encodeURIComponent(session.user_id), {credentials: 'same-origin', headers: {Accept: 'application/json'}, signal}));
+    if (user.ok) who = String((await user.json()).email ?? '');
+  } catch {}
+  consentText.textContent = who ? 'Continue as ' + who + '?' : 'Continue with your signed-in account?';
+  const other = new URL(location.href);
+  other.searchParams.set('prompt', 'login');
+  consentOther.href = other.pathname + other.search;
+  consentBox.hidden = false;
+  signinUi.hidden = true;
   return true;
 }
 function showContinue(on) {
@@ -265,17 +296,44 @@ const ready = (async () => {
   }
   // prompt=none never shows a form: nobody could be signed in here, so tell the app.
   if (wantsNoForm) { backToApp('login_required'); return 'left'; }
+  if (askedForConsent && action !== 'Refresh') {
+    try { if (await offerContinue()) return 'offered'; } catch {}
+  }
 })().then(left => {
-  if (left) return;
-  button.disabled = false;
-  passkeyButton.disabled = false;
-  if (googleButton) googleButton.disabled = false;
-  status.textContent = '';
+  if (left === 'left' || left === 'offered') return;
+  enableForm();
 }, () => {
+  revealForm();
   status.textContent = 'This app can’t sign you in right now. Go back to the app and try again.';
   throw failed;
 });
 ready.catch(() => {});
+
+// The form starts out hidden (see the style sheet) so a person who is already signed in never sees it flash
+// before the page passes them on. A timer in the style sheet shows it after a couple of seconds even if this
+// script never gets here.
+function revealForm() {
+  const wasHidden = signinUi.classList.contains('checking');
+  signinUi.classList.remove('checking');
+  if (wasHidden && !signinUi.hidden) form.elements.email.focus();
+}
+function enableForm() {
+  revealForm();
+  button.disabled = false;
+  passkeyButton.disabled = false;
+  if (googleButton) googleButton.disabled = false;
+  status.textContent = '';
+}
+
+// The one button of the consent offer. If Rauthy will not continue after all, show the ordinary form.
+if (consentButton) consentButton.addEventListener('click', async () => {
+  consentButton.disabled = true;
+  try { if (await continueNow()) return; } catch {}
+  consentBox.hidden = true;
+  signinUi.hidden = false;
+  consentButton.disabled = false;
+  enableForm();
+});
 
 const busy = (on, message = '') => {
   button.disabled = on;
@@ -444,7 +502,12 @@ const googleBlock = env => googleProviderId(env)
 
 const view = env => withConnect(page('Sign in', `
 <p id="signin-continue" role="status" hidden>Signing you in… <a href="/account">Use a different account</a></p>
-<div id="signin-ui">
+<div id="signin-consent" hidden>
+<p id="consent-text">Continue with your signed-in account?</p>
+<p><button id="consent-continue" type="button">Continue</button></p>
+<p><a id="consent-other" href="/account">Use a different account</a></p>
+</div>
+<div id="signin-ui" class="checking">
 <p>Use your LeftHandDev account. One sign-in works across every app.</p>
 <form id="signin" method="post" action="javascript:void(0)">
 <label for="email">Email address</label>

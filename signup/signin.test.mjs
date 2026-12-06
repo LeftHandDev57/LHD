@@ -146,7 +146,7 @@ const googleUrl = 'https://accounts.google.com/o/oauth2/v2/auth?client_id=x&stat
 // (for the redirect Rauthy gives prompt=none with nobody signed in). session: what this tab already remembers.
 // leaves: the page is expected to send the person away on its own, so it never becomes ready.
 async function signInPage({ routes = {}, email = '', password = '', action = 'submit', passkeyFails = false, promptHangs = false, fastTimers = false, google = false, appQuery = undefined,
-  loginAction = 'None', visitAnswer = undefined, session = {}, leaves = false }) {
+  loginAction = 'None', visitAnswer = undefined, session = {}, leaves = false, offer = false, failsToStart = false }) {
   const calls = [];
   const stored = {};
   const localStorage = { setItem: (name, value) => { stored[name] = value; } };
@@ -160,14 +160,20 @@ async function signInPage({ routes = {}, email = '', password = '', action = 'su
   const status = element();
   const anchor = element();
   const continueBox = element({ hidden: true, querySelector: () => anchor });
-  const signinUi = element({ hidden: false });
+  const classes = new Set(['checking']);
+  const signinUi = element({ hidden: false, classList: { contains: name => classes.has(name), remove: name => classes.delete(name) }, classes });
+  const consentBox = element({ hidden: true });
+  const consentText = element();
+  const consentButton = element({ disabled: false });
+  const consentOther = element();
   const reloaded = [];
   const replaced = [];
   const sessionStorage = { getItem: name => session[name] ?? null, setItem: (name, value) => { session[name] = value; } };
   const form = element({ elements: { email: element({ value: email }), password: element({ value: password }) },
     querySelector: () => submit });
   const googleButton = google ? element({ disabled: true, dataset: { provider: googleId } }) : undefined;
-  const document = { querySelector: selector => ({ '#signin': form, '#signin-status': status, '#passkey': passkey, '#google': googleButton, '#signin-continue': continueBox, '#signin-ui': signinUi })[selector] };
+  const document = { querySelector: selector => ({ '#signin': form, '#signin-status': status, '#passkey': passkey, '#google': googleButton, '#signin-continue': continueBox, '#signin-ui': signinUi,
+    '#signin-consent': consentBox, '#consent-text': consentText, '#consent-continue': consentButton, '#consent-other': consentOther })[selector] };
   const href = 'https://login.example/auth/v1/oidc/authorize?' + (appQuery ?? 'client_id=rashio&redirect_uri=https%3A%2F%2Frashio.app%2Fcb&state=s&nonce=n&code_challenge=x&code_challenge_method=S256&scope=openid+email');
   const url = new URL(href);
   const location = { pathname: url.pathname, search: url.search, href };
@@ -200,17 +206,19 @@ async function signInPage({ routes = {}, email = '', password = '', action = 'su
   const context = vm.createContext({ document, location, window, fetch, navigator, localStorage, sessionStorage, TextEncoder, crypto, URL, URLSearchParams, atob, btoa, Response,
     AbortController, setTimeout: timer, clearTimeout });
   vm.runInContext(scripts.get('/signin/app.js'), context);
-  for (let waited = 0; passkey.disabled && !(leaves && assigned.length) && waited < 2000; waited += 10) await new Promise(resolve => setTimeout(resolve, 10));
+  for (let waited = 0; passkey.disabled && !failsToStart && !(leaves && assigned.length) && !(offer && !consentBox.hidden) && waited < 2000; waited += 10) await new Promise(resolve => setTimeout(resolve, 10));
+  if (offer) return { calls, assigned, replaced, status, submit, passkey, signinUi, consentBox, consentText, consentButton, consentOther, window };
+  if (failsToStart) { await new Promise(resolve => setTimeout(resolve, 150)); return { calls, assigned, status, submit, passkey, signinUi }; }
   if (leaves) {
     for (let waited = 0; !assigned.length && waited < 1000; waited += 10) await new Promise(resolve => setTimeout(resolve, 10));
-    return { calls, assigned, replaced, status, submit, passkey, continueBox, anchor, signinUi, reloaded, session, window };
+    return { calls, assigned, replaced, status, submit, passkey, continueBox, anchor, signinUi, reloaded, session, window, consentBox, consentText, consentButton, consentOther };
   }
   assert.equal(passkey.disabled, false, 'the page is ready once it has Rauthy’s token: ' + status.textContent);
   if (googleButton) assert.equal(googleButton.disabled, false, 'the Google button is ready at the same time');
   if (action === 'submit') await form.listeners.submit({ preventDefault() {} });
   else if (action === 'google') await googleButton.listeners.click();
   else await passkey.listeners.click();
-  return { calls, assigned, prompts, signals, status, submit, passkey, google: googleButton, stored, window, password: form.elements.password, continueBox, anchor, signinUi, reloaded, replaced, session };
+  return { calls, assigned, prompts, signals, status, submit, passkey, google: googleButton, stored, window, password: form.elements.password, email: form.elements.email, continueBox, anchor, signinUi, reloaded, replaced, session, consentBox, consentText, consentButton, consentOther };
 }
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -522,6 +530,107 @@ test('prompt=none keeps any query already on the return address, and leaves stat
   assert.equal(sent.searchParams.get('a'), '1');
   assert.equal(sent.searchParams.get('error'), 'login_required');
   assert.equal(sent.searchParams.has('state'), false);
+});
+
+// ---- prompt=consent: Rauthy wants a click, so one button instead of a password form -----------------------
+const consentQuery = 'client_id=rashio&redirect_uri=https%3A%2F%2Frashio.app%2Fcb&state=s&nonce=n&code_challenge=x&code_challenge_method=S256&scope=openid&prompt=consent';
+const sessionInfoPath = '/auth/v1/oidc/sessioninfo';
+const signedIn = () => json({ id: 'sess', user_id: 'u1', state: 'Auth' });
+const profile = () => json({ email: 'teacher@school.example' });
+const consentRoutes = extra => ({ [sessionInfoPath]: signedIn, '/auth/v1/users/u1': profile, ...extra });
+
+test('prompt=consent, signed in: one "Continue as <email>" button, and nothing happens until it is pressed', async () => {
+  const page = await signInPage({ appQuery: consentQuery, offer: true, routes: consentRoutes({ [refreshPath]: accepted }) });
+  assert.equal(page.consentBox.hidden, false);
+  assert.equal(page.signinUi.hidden, true, 'no password form');
+  assert.equal(page.consentText.textContent, 'Continue as teacher@school.example?');
+  assert.deepEqual(page.assigned, [], 'not continued yet');
+  assert.equal(page.calls.some(call => call.path === refreshPath), false);
+  await page.consentButton.listeners.click();
+  assert.deepEqual(page.assigned, [redirectTo]);
+  assert.deepEqual(page.replaced, [redirectTo]);
+  assert.equal(page.calls.find(call => call.path === refreshPath).headers['X-CSRF-Token'], 'abcdefghijklmnopqrstuvwxyz012345');
+});
+
+test('prompt=consent: the email is shown as text, never as page markup', async () => {
+  const page = await signInPage({ appQuery: consentQuery, offer: true,
+    routes: consentRoutes({ '/auth/v1/users/u1': () => json({ email: '<img src=x onerror=alert(1)>@x.example' }) }) });
+  assert.equal(page.consentText.textContent, 'Continue as <img src=x onerror=alert(1)>@x.example?');
+  assert.equal('innerHTML' in page.consentText, false, 'set as text');
+});
+
+test('prompt=consent: the link to use another account asks Rauthy to sign in again', async () => {
+  const page = await signInPage({ appQuery: consentQuery, offer: true, routes: consentRoutes({}) });
+  const link = new URL(page.consentOther.href, 'https://login.example');
+  assert.equal(link.searchParams.get('prompt'), 'login');
+  assert.equal(link.searchParams.get('client_id'), 'rashio');
+});
+
+test('prompt=consent without a full session, or when asked to sign in again: the ordinary form', async () => {
+  for (const [name, routes, query] of [
+    ['not signed in', { [sessionInfoPath]: () => json({ message: 'none' }, 401) }, consentQuery],
+    ['half-way signed in', { [sessionInfoPath]: () => json({ id: 's', user_id: 'u1', state: 'Init' }) }, consentQuery],
+    ['signed out but still known', { [sessionInfoPath]: () => json({ id: 's', user_id: 'u1', state: 'LoggedOut' }) }, consentQuery],
+    ['signed in but no user id', { [sessionInfoPath]: () => json({ id: 's', state: 'Auth' }) }, consentQuery],
+    ['prompt=login too', consentRoutes({}), consentQuery + '+login'],
+  ]) {
+    const page = await signInPage({ appQuery: query, routes, action: 'none' });
+    assert.equal(page.signinUi.hidden, false, name);
+    assert.equal(page.submit.disabled, false, name);
+    assert.deepEqual(page.assigned, [], name);
+    if (name === 'prompt=login too') assert.equal(page.calls.some(call => call.path === sessionInfoPath), false, 'no need to look at the session');
+  }
+});
+
+test('prompt=consent: if the profile cannot be read the button still works, with no name', async () => {
+  const page = await signInPage({ appQuery: consentQuery, offer: true,
+    routes: consentRoutes({ '/auth/v1/users/u1': () => json({ message: 'no' }, 403) }) });
+  assert.equal(page.consentText.textContent, 'Continue with your signed-in account?');
+  assert.equal(page.consentBox.hidden, false);
+});
+
+test('prompt=consent: if Rauthy refuses the click, the ordinary form takes over', async () => {
+  const page = await signInPage({ appQuery: consentQuery, offer: true, routes: consentRoutes({ [refreshPath]: refusedRefresh }) });
+  await page.consentButton.listeners.click();
+  assert.deepEqual(page.assigned, []);
+  assert.equal(page.consentBox.hidden, true);
+  assert.equal(page.signinUi.hidden, false);
+  assert.equal(page.submit.disabled, false, 'the form is usable');
+});
+
+test('the form starts out hidden while the page checks for a session, and is shown and focused when there is none', async () => {
+  const page = await signInPage({ routes: {}, action: 'none' });
+  assert.equal(page.signinUi.classes.has('checking'), false, 'revealed once the page knows nobody is signed in');
+  const passed = await signInPage({ loginAction: 'Refresh', leaves: true, routes: { [refreshPath]: accepted } });
+  assert.equal(passed.signinUi.classes.has('checking'), true, 'never revealed for a person who is passed straight on');
+  const refused = await signInPage({ loginAction: 'Refresh', action: 'none', routes: { [refreshPath]: refusedRefresh } });
+  assert.equal(refused.signinUi.classes.has('checking'), false, 'revealed when Rauthy will not continue');
+});
+
+test('the form is focused when it is shown, and the form is shown with its message when the page cannot start', async () => {
+  const ordinary = await signInPage({ routes: {}, action: 'none' });
+  assert.equal(ordinary.email.focused, true, 'the email box is ready to type in');
+  const passedOn = await signInPage({ loginAction: 'Refresh', leaves: true, routes: { [refreshPath]: accepted } });
+  assert.equal(passedOn.signinUi.classes.has('checking'), true);
+  // Rauthy refuses the app's request (a bad return address answers an error page): the form is shown, with the message.
+  const broken = await signInPage({ visitAnswer: () => new Response('<p>nope</p>', { status: 400 }), routes: {}, failsToStart: true });
+  assert.equal(broken.signinUi.classes.has('checking'), false, 'the message is not left hidden');
+  assert.match(broken.status.textContent, /can’t sign you in right now/);
+  assert.deepEqual(broken.assigned, []);
+});
+
+test('the style sheet shows the form by itself after a short delay, so a script that never runs cannot hide it for good', async t => {
+  silent(t);
+  const css = await (await worker.fetch(visit('/signup/style.css', {}, site), env)).text();
+  assert.match(css, /#signin-ui\.checking\{visibility:hidden;animation:lhd-reveal 0s [0-9.]+s forwards\}/);
+  assert.match(css, /@keyframes lhd-reveal\{to\{visibility:visible\}\}/);
+  const page = await (await worker.fetch(visit('/auth/v1/oidc/authorize?' + query), env)).text();
+  assert.match(page, /<div id="signin-ui" class="checking">/);
+});
+
+test('without prompt=consent the page never looks at who is signed in', async () => {
+  const page = await signInPage({ routes: {}, action: 'none' });
+  assert.equal(page.calls.some(call => call.path === sessionInfoPath), false);
 });
 
 test('prompt=none signed in: continues without a form; if Rauthy will not, the app is told login_required', async () => {

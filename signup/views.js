@@ -33,6 +33,8 @@ ul.apps li{align-items:baseline}
 ul.apps li a{font-weight:700}
 ul.apps li span{color:var(--soft);font-size:.9rem;text-align:right}
 .sh{color:var(--accent)}
+#signin-ui.checking{visibility:hidden;animation:lhd-reveal 0s 2.5s forwards}
+@keyframes lhd-reveal{to{visibility:visible}}
 [data-state=error]{color:#a4262c}
 @media(prefers-color-scheme:dark){[data-state=error]{color:#ff8a80}}
 `;
