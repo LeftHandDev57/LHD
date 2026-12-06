@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  cleanCredentialId, cleanDescription, confirmMailbox, loadConfig, profileAllowed, securityHeaders,
+  cleanCredentialId, cleanDescription, confirmMailbox, decorateUpstream, loadConfig, profileAllowed, securityHeaders,
 } from './lib.mjs';
 
 const env = {
@@ -102,4 +102,27 @@ test('app password names and ids are checked', () => {
   assert.equal(cleanCredentialId('b'), 'b');
   assert.equal(cleanCredentialId('../x'), null);
   assert.equal(cleanCredentialId(['b']), null);
+});
+
+test('mail apps are told the configured host, defaulting to the JMAP host', () => {
+  assert.equal(config.clientHost, 'jmap.example.test');
+  assert.equal(loadConfig({ ...env, MAIL_CLIENT_HOST: 'smtp.lefthanddev.com' }).clientHost, 'smtp.lefthanddev.com');
+  assert.throws(() => loadConfig({ ...env, MAIL_CLIENT_HOST: 'smtp.lefthanddev.com/x' }), /host name/);
+  assert.throws(() => loadConfig({ ...env, MAIL_CLIENT_HOST: '<b>' }), /host name/);
+});
+
+test('the upstream page gets the progress loader, or stays untouched if its shape changed', () => {
+  const page = `<script type="module">
+import init, * as bindings from './mailcraft-web-abc.js';
+const wasm = await init({ module_or_path: './mailcraft-web-abc_bg.wasm' });
+</script><link rel="preload" href="./mailcraft-web-abc_bg.wasm" crossorigin="anonymous" as="fetch" type="application/wasm"></head>
+<body><div id="mailcraft_loading">Loading MailCraft&hellip;</div></body>`;
+  const { markup, decorated } = decorateUpstream(page, 43633101);
+  assert.equal(decorated, true);
+  assert.match(markup, /init\(\{ module_or_path: await window\.lhdWasmSource\('\.\/mailcraft-web-abc_bg\.wasm', 43633101\) \}\)/);
+  assert.doesNotMatch(markup, /rel="preload"[^>]*_bg\.wasm/);
+  assert.match(markup, /<progress id="lhd-progress"/);
+  const changed = page.replace("init({ module_or_path: './mailcraft-web-abc_bg.wasm' })", 'init()');
+  assert.deepEqual(decorateUpstream(changed, 43633101), { markup: changed, decorated: false });
+  assert.equal(decorateUpstream(page, 0).decorated, false);
 });

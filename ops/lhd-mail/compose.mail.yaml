@@ -15,6 +15,7 @@ services:
       MAIL_DOMAIN: lefthanddev.com
       MAIL_FRAME_ANCESTORS: https://drive.lefthanddev.com
       MAIL_SENDING_ACCOUNTS: "*"
+      MAIL_CLIENT_HOST: smtp.lefthanddev.com
       MAIL_OIDC_SECRET: ${MAIL_OIDC_SECRET:-}
     ports:
       - "127.0.0.1:${MAIL_WEBMAIL_PORT:-18744}:3000"

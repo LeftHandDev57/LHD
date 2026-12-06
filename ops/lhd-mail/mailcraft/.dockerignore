@@ -4,5 +4,6 @@
 !server.mjs
 !lib.mjs
 !bridge.js
+!progress.js
 !dist/
 !dist/**

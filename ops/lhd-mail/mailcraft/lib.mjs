@@ -30,6 +30,7 @@ export function loadConfig(env) {
   if (!/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(env.MAIL_DOMAIN)) throw new Error('MAIL_DOMAIN must be a domain name.');
   if (!/^[A-Za-z0-9_.-]{2,64}$/.test(env.MAIL_CLIENT_ID)) throw new Error('MAIL_CLIENT_ID is not valid.');
   if (!/^[A-Za-z0-9_.-]{2,64}$/.test(env.MAIL_GROUP)) throw new Error('MAIL_GROUP is not valid.');
+  if (env.MAIL_CLIENT_HOST && !/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(env.MAIL_CLIENT_HOST)) throw new Error('MAIL_CLIENT_HOST must be a host name.');
   const frameAncestors = (env.MAIL_FRAME_ANCESTORS ?? '').split(/\s+/).filter(Boolean)
     .map(value => origin(value, development, 'MAIL_FRAME_ANCESTORS'));
   const sending = (env.MAIL_SENDING_ACCOUNTS ?? '*').trim();
@@ -42,6 +43,7 @@ export function loadConfig(env) {
     group: env.MAIL_GROUP,
     domain: env.MAIL_DOMAIN,
     title: env.MAIL_TITLE || 'LeftHandDev Mail',
+    clientHost: env.MAIL_CLIENT_HOST || new URL(env.MAIL_JMAP_SESSION).hostname,
     secret: env.MAIL_OIDC_SECRET || '',
     frameAncestors,
     sendingAll: sending === '*',
@@ -111,4 +113,20 @@ export const MAX_APP_PASSWORDS = 10;
 
 export function escapeHtml(value) {
   return String(value).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+
+// Route the upstream page's program download through the progress loader (progress.js). If a future
+// upstream build changes shape, the page is returned unchanged and loads the plain way.
+export function decorateUpstream(markup, rawWasmSize) {
+  const init = /init\(\{ module_or_path: ('\.\/[\w.-]+_bg\.wasm') \}\)/;
+  if (!init.test(markup) || !(rawWasmSize > 0)) return { markup, decorated: false };
+  const decorated = markup
+    .replace(init, (_, path) => `init({ module_or_path: await window.lhdWasmSource(${path}, ${Math.floor(rawWasmSize)}) })`)
+    .replace(/<link rel="preload" href="\.\/[\w.-]+_bg\.wasm"[^>]*>/, '')
+    .replace(/<div id="mailcraft_loading">[^<]*<\/div>/, `<div id="mailcraft_loading"><div style="text-align:center">` +
+      `<progress id="lhd-progress" max="100" value="0" hidden style="width:min(16rem,70vw);height:.75rem;margin:0 auto 12px"></progress>` +
+      `<div id="lhd-progress-label" role="status">Loading mail…</div>` +
+      `<div id="lhd-progress-note" hidden style="max-width:46ch;margin:8px 24px 0;font-size:13px;line-height:1.45">` +
+      `The first visit takes longest: the mail program (about 15 MB) downloads once and stays in this browser.</div></div></div>`);
+  return { markup: decorated, decorated: true };
 }

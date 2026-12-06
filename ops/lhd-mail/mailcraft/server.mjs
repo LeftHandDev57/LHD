@@ -1,15 +1,15 @@
 import { randomBytes } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { readdir, readFile } from 'node:fs/promises';
+import { readdir, readFile, stat } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import * as oidc from 'openid-client';
 import {
-  MAX_APP_PASSWORDS, cleanCredentialId, cleanDescription, confirmMailbox, escapeHtml, loadConfig, securityHeaders,
+  MAX_APP_PASSWORDS, cleanCredentialId, cleanDescription, confirmMailbox, decorateUpstream, escapeHtml, loadConfig, securityHeaders,
 } from './lib.mjs';
 
 const settings = loadConfig(process.env);
-const { development, site, issuer, jmap, clientId, secret, title } = settings;
+const { development, site, issuer, jmap, clientId, secret, title, clientHost } = settings;
 const sessionCookie = development ? 'mailcraft_session' : '__Host-mailcraft_session';
 const loginCookie = development ? 'mailcraft_login' : '__Host-mailcraft_login';
 const callback = new URL('/auth/callback', site);
@@ -300,7 +300,7 @@ refreshList().catch(e => say(e.message));`;
 
 function appsPage(res, session) {
   const nonce = id();
-  const host = new URL(jmap).hostname;
+  const host = clientHost;
   html(res, nonce, 200, `<!DOCTYPE html><html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1"><title>Mail apps · ${escapeHtml(title)}</title>
 <style>${baseStyle}</style>
@@ -322,8 +322,12 @@ function appsPage(res, session) {
 }
 
 const directory = process.env.MAIL_DIST ?? new URL('./dist/', import.meta.url).pathname;
-const upstreamHtml = await readFile(join(directory, 'index.html'), 'utf8');
 const assets = new Set(await readdir(directory));
+const wasmFile = [...assets].find(file => /_bg\.wasm$/.test(file));
+const upstream = decorateUpstream(await readFile(join(directory, 'index.html'), 'utf8'),
+  wasmFile ? (await stat(join(directory, wasmFile))).size : 0);
+const upstreamHtml = upstream.markup;
+if (!upstream.decorated) console.warn('MailCraft page shape changed: the download progress bar is off.');
 const assetTypes = {
   js: 'text/javascript; charset=utf-8',
   wasm: 'application/wasm',
@@ -332,6 +336,7 @@ const assetTypes = {
   txt: 'text/plain; charset=utf-8',
 };
 const bridge = await readFile(new URL('./bridge.js', import.meta.url), 'utf8');
+const progress = await readFile(new URL('./progress.js', import.meta.url), 'utf8');
 
 function mailPage(res, session) {
   const nonce = id();
@@ -347,7 +352,7 @@ function mailPage(res, session) {
 </style></head>`)
     .replace('<body>', `<body><header id="lhd-mail-header"><strong>${escapeHtml(title)}</strong>
 <nav><a href="/apps">Mail apps</a><form id="lhd-sign-out" method="post" action="/auth/sign-out"><button>Sign out</button></form></nav></header>
-<script>const hostedMailbox = ${account};\n${bridge}</script>`)
+<script>const hostedMailbox = ${account};\n${bridge}\n${progress}</script>`)
     .replaceAll('<script', `<script nonce="${nonce}"`);
   // The hosted account is installed before Trunk's module starts WASM.
   html(res, nonce, 200, markup);

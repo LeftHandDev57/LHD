@@ -33,6 +33,8 @@ All settings are environment variables. The client id, the group and the JMAP se
 - After turning the directory on, **restart** the mail server. A settings reload keeps password logins that were already cached.
 - Rolling back means clearing the directory and reloading; password logins work again at once.
 - Revoke a person's app passwords when their mail access ends.
+- If the sign-in provider is down for more than about 30 seconds while the mail server starts, token sign-ins fail until a settings reload. App passwords keep working. After a host reboot, check one sign-in, and reload the settings if it fails.
+- After the sign-in provider rotates its signing keys, new tokens can be refused for up to 5 minutes, but only if the mail server fetched its keys within the previous 5 minutes. After that, it fetches the new keys by itself.
 
 ## Tests
 
@@ -64,7 +66,7 @@ Stalwart 0.16.27 routes Basic authentication through the default external direct
    ```
 
 2. In Rauthy, create the `lhd-mail-pilot-enabled` group with no initial members. Register the confidential OIDC client `lhd-mail-pilot`, named **LHD Mail**, with group prefix `lhd-mail-pilot-enabled`. Reserve that prefix for this group. Enable Authorization Code and Refresh Token. Require S256 PKCE, use RS256 for both tokens, and set allowed and default scopes to `openid email groups`. Use an access token lifetime of 300 seconds, the exact callback `https://pilot-mail.lefthanddev.com/auth/callback`, and allowed origin `https://pilot-mail.lefthanddev.com`. Create and verify the group restriction before enabling sign-in.
-3. Build the pinned MailCraft browser app with `./mailcraft/build-web.sh` on a workstation with Git, Rust, the `wasm32-unknown-unknown` target, and Trunk. Copy `mailcraft/` and its generated `dist/` to the pilot directory on the VPS. Store the Rauthy client secret as `PILOT_OIDC_SECRET` in the protected Compose `.env`. Bring up the frontend with both Compose files:
+3. Build the pinned MailCraft browser app with `./mailcraft/build-web.sh` on a workstation with Git, Rust, the `wasm32-unknown-unknown` target, and Trunk. Copy `mailcraft/` and its generated `dist/` to the pilot directory on the VPS. Store the Rauthy client secret as `PILOT_OIDC_SECRET` in the protected Compose `.env`. Also set `PILOT_CLIENT_ID` and `PILOT_GROUP` there (the client id and group above); the shared server code refuses to start without them. Bring up the frontend with both Compose files:
 
    ```sh
    docker compose -f compose.yaml -f compose.webmail.yaml up -d --build
