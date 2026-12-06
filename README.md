@@ -12,11 +12,10 @@ The front page is static and has no build step. The account signup runs in a sep
 |---|---|
 | `index.html` | The entire page: markup, CSS and the small scripts for the theme toggle, filters and scroll reveals. |
 | `fonts/` | Self-hosted WOFF2 files (Bricolage Grotesque, Caveat, JetBrains Mono). |
+| `switcher/` | The [app switcher](switcher/README.md): `v1.js`, which every app embeds, plus a demo page and tests. |
 | `img/` | WebP screenshots for the project cards. |
 | `favicon*`, `apple-touch-icon.png` | Icons. There are light and dark SVG favicons. |
 | `robots.txt` | Allows everything. |
-| `apps.json` | The list of LeftHandDev apps, shared by the `/apps` page and the app switcher. |
-| `switcher/` | The [app switcher](switcher/README.md): `v1.js`, which every app embeds, plus a demo page and tests. |
 
 The contact form is not part of this repo. The page loads it from `contact.lefthanddev.com/embed.js`.
 

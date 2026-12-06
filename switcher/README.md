@@ -79,12 +79,18 @@ button. The panels fit a 360 px screen.
 
 ## Changing the app list
 
-`/apps.json` is the one list, shared with the `/apps` page. The switcher uses `id`, `name`,
-`url` and `tagline`, plus optional tile fields: `short` (tile label), `group`
-(`workspace` or `apps`), `mark` (1 to 3 characters) and `color` (`#rrggbb`, white text
-must stay readable). After editing it run
-`node switcher/tools/sync-apps.mjs`, which copies it into `v1.js`; the tests fail
-if the two differ. Only `https:` addresses are shown.
+`/apps.json` is the one list, shared with the `/apps` page. Edit `signup/apps.js`, never
+`apps.json` by hand, then run both syncs:
+
+```sh
+node signup/apps-sync.mjs           # writes apps.json and the /apps page
+node switcher/tools/sync-apps.mjs   # copies the list into v1.js
+```
+
+Tests fail if either copy drifts. The switcher uses `id`, `name`, `url` and `tagline`,
+plus optional tile fields: `short` (tile label), `group` (`workspace` or `apps`), `mark`
+(1 to 3 characters) and `color` (`#rrggbb`, white text must stay readable). Only `https:`
+addresses are shown.
 
 ## Versions
 
