@@ -146,7 +146,7 @@ const googleUrl = 'https://accounts.google.com/o/oauth2/v2/auth?client_id=x&stat
 // (for the redirect Rauthy gives prompt=none with nobody signed in). session: what this tab already remembers.
 // leaves: the page is expected to send the person away on its own, so it never becomes ready.
 async function signInPage({ routes = {}, email = '', password = '', action = 'submit', passkeyFails = false, promptHangs = false, fastTimers = false, google = false, appQuery = undefined,
-  loginAction = 'None', visitAnswer = undefined, session = {}, leaves = false, offer = false, failsToStart = false }) {
+  loginAction = 'None', visitAnswer = undefined, session = {}, leaves = false, offer = false, failsToStart = false, terms = false }) {
   const calls = [];
   const stored = {};
   const localStorage = { setItem: (name, value) => { stored[name] = value; } };
@@ -166,6 +166,11 @@ async function signInPage({ routes = {}, email = '', password = '', action = 'su
   const consentText = element();
   const consentButton = element({ disabled: false });
   const consentOther = element();
+  const termsBox = element({ hidden: true });
+  const termsText = element();
+  const termsAccept = element({ disabled: true, hidden: false });
+  const termsDecline = element({ disabled: true, hidden: false });
+  const termsStatus = element({ dataset: {} });
   const reloaded = [];
   const replaced = [];
   const sessionStorage = { getItem: name => session[name] ?? null, setItem: (name, value) => { session[name] = value; } };
@@ -173,7 +178,9 @@ async function signInPage({ routes = {}, email = '', password = '', action = 'su
     querySelector: () => submit });
   const googleButton = google ? element({ disabled: true, dataset: { provider: googleId } }) : undefined;
   const document = { querySelector: selector => ({ '#signin': form, '#signin-status': status, '#passkey': passkey, '#google': googleButton, '#signin-continue': continueBox, '#signin-ui': signinUi,
-    '#signin-consent': consentBox, '#consent-text': consentText, '#consent-continue': consentButton, '#consent-other': consentOther })[selector] };
+    '#signin-consent': consentBox, '#consent-text': consentText, '#consent-continue': consentButton, '#consent-other': consentOther,
+    '#terms-step': termsBox, '#terms-text': termsText, '#terms-accept': termsAccept, '#terms-decline': termsDecline, '#terms-status': termsStatus })[selector] };
+  const termsPage = { termsBox, termsText, termsAccept, termsDecline, termsStatus };
   const href = 'https://login.example/auth/v1/oidc/authorize?' + (appQuery ?? 'client_id=rashio&redirect_uri=https%3A%2F%2Frashio.app%2Fcb&state=s&nonce=n&code_challenge=x&code_challenge_method=S256&scope=openid+email');
   const url = new URL(href);
   const location = { pathname: url.pathname, search: url.search, href };
@@ -206,8 +213,9 @@ async function signInPage({ routes = {}, email = '', password = '', action = 'su
   const context = vm.createContext({ document, location, window, fetch, navigator, localStorage, sessionStorage, TextEncoder, crypto, URL, URLSearchParams, atob, btoa, Response,
     AbortController, setTimeout: timer, clearTimeout });
   vm.runInContext(scripts.get('/signin/app.js'), context);
-  for (let waited = 0; passkey.disabled && !failsToStart && !(leaves && assigned.length) && !(offer && !consentBox.hidden) && waited < 2000; waited += 10) await new Promise(resolve => setTimeout(resolve, 10));
-  if (offer) return { calls, assigned, replaced, status, submit, passkey, signinUi, consentBox, consentText, consentButton, consentOther, window };
+  for (let waited = 0; passkey.disabled && !failsToStart && !(leaves && assigned.length) && !(offer && !consentBox.hidden) && !(terms && !termsBox.hidden) && waited < 2000; waited += 10) await new Promise(resolve => setTimeout(resolve, 10));
+  if (offer) return { calls, assigned, replaced, status, submit, passkey, signinUi, consentBox, consentText, consentButton, consentOther, window, ...termsPage };
+  if (terms && !termsBox.hidden) return { calls, assigned, replaced, status, signinUi, continueBox, consentBox, window, form, ...termsPage };
   if (failsToStart) { await new Promise(resolve => setTimeout(resolve, 150)); return { calls, assigned, status, submit, passkey, signinUi }; }
   if (leaves) {
     for (let waited = 0; !assigned.length && waited < 1000; waited += 10) await new Promise(resolve => setTimeout(resolve, 10));
@@ -215,10 +223,14 @@ async function signInPage({ routes = {}, email = '', password = '', action = 'su
   }
   assert.equal(passkey.disabled, false, 'the page is ready once it has Rauthy’s token: ' + status.textContent);
   if (googleButton) assert.equal(googleButton.disabled, false, 'the Google button is ready at the same time');
-  if (action === 'submit') await form.listeners.submit({ preventDefault() {} });
-  else if (action === 'google') await googleButton.listeners.click();
-  else await passkey.listeners.click();
-  return { calls, assigned, prompts, signals, status, submit, passkey, google: googleButton, stored, window, password: form.elements.password, email: form.elements.email, continueBox, anchor, signinUi, reloaded, replaced, session, consentBox, consentText, consentButton, consentOther };
+  let pending;
+  if (action === 'submit') pending = form.listeners.submit({ preventDefault() {} });
+  else if (action === 'google') pending = googleButton.listeners.click();
+  else pending = passkey.listeners.click();
+  // The terms step waits for a click, so a test that expects it gets the page while it waits.
+  if (terms) { for (let waited = 0; termsBox.hidden && waited < 2000; waited += 10) await new Promise(resolve => setTimeout(resolve, 10)); }
+  else await pending;
+  return { calls, assigned, prompts, signals, status, submit, passkey, google: googleButton, stored, window, password: form.elements.password, email: form.elements.email, continueBox, anchor, signinUi, reloaded, replaced, session, consentBox, consentText, consentButton, consentOther, pending, ...termsPage };
 }
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -700,8 +712,14 @@ async function returnPage({ search = returnQuery, store = kept(), routes = {}, f
   const status = element();
   const back = element({ hidden: true });
   const link = element({ href: '/account' });
+  const termsBox = element({ hidden: true });
+  const termsText = element();
+  const termsAccept = element({ disabled: true, hidden: false, listeners: {}, addEventListener(type, fn) { this.listeners[type] = fn; } });
+  const termsDecline = element({ disabled: true, hidden: false, listeners: {}, addEventListener(type, fn) { this.listeners[type] = fn; } });
+  const termsStatus = element();
   const localStorage = { getItem: name => store[name] ?? null, setItem: (name, value) => { store[name] = value; }, removeItem: name => { delete store[name]; } };
-  const document = { querySelector: selector => ({ '#provider-status': status, '#provider-back': back, '#provider-back-link': link })[selector] };
+  const document = { querySelector: selector => ({ '#provider-status': status, '#provider-back': back, '#provider-back-link': link,
+    '#terms-step': termsBox, '#terms-text': termsText, '#terms-accept': termsAccept, '#terms-decline': termsDecline, '#terms-status': termsStatus })[selector] };
   const href = login + callbackPath + search;
   const url = new URL(href);
   const location = { pathname: url.pathname, search: url.search, href };
@@ -727,9 +745,9 @@ async function returnPage({ search = returnQuery, store = kept(), routes = {}, f
   const context = vm.createContext({ document, location, window, fetch, navigator, localStorage, TextEncoder, crypto, URL, URLSearchParams, atob, btoa, Response,
     AbortController, setTimeout: timer, clearTimeout });
   vm.runInContext(scripts.get('/signin/provider.js'), context);
-  for (let waited = 0; !assigned.length && status.dataset.state !== 'error' && waited < 3000; waited += 10) await new Promise(resolve => setTimeout(resolve, 10));
+  for (let waited = 0; !assigned.length && status.dataset.state !== 'error' && (termsBox.hidden || termsAccept.disabled) && termsStatus.dataset.state !== 'error' && waited < 3000; waited += 10) await new Promise(resolve => setTimeout(resolve, 10));
   await new Promise(resolve => setTimeout(resolve, 20));
-  return { calls, assigned, prompts, status, back, link, store, atPrompt };
+  return { calls, assigned, prompts, status, back, link, store, atPrompt, termsBox, termsText, termsAccept, termsDecline, termsStatus };
 }
 const callback = status => () => new Response(status === 202 ? 'x' : null, { status, headers: status === 202 ? { Location: redirectTo } : {} });
 const noSecretsLeft = page => assert.deepEqual(Object.keys(page.store).sort(), ['lhd_signin_back'], 'the one-use secrets are gone');
@@ -775,7 +793,6 @@ test('an existing account, a person who is not known, a busy server and the rest
     [404, /no LeftHandDev account for that Google account/],
     [406, /needs a passkey/],
     [429, /Too many tries/],
-    [206, /terms have changed/],
     [500, /Google sign-in didn’t work/],
   ];
   for (const [code, message] of cases) {
@@ -838,4 +855,135 @@ test('Rauthy sending the person somewhere unsafe, or never answering, ends with 
   noSecretsLeft(hang);
   const prompt = await returnPage({ fastTimers: true, promptHangs: true, routes: { [callbackPath]: () => json({ code: 'k9' }), [startPath]: () => challenge() } });
   assert.match(prompt.status.textContent, /That took too long/);
+});
+
+// The terms step: Rauthy answers 206 until the person accepts the current terms (13 or older, Terms, Privacy).
+const tosPath = '/auth/v1/tos/latest';
+const acceptPath = '/auth/v1/tos/accept';
+const logoutPathApi = '/auth/v1/oidc/logout';
+const tosText = 'I’m 13 or older, and I agree to the LeftHandDev Terms and Privacy Policy. <b>not markup</b>';
+const needsTerms = (code = 'await-1') => new Response(JSON.stringify({ tos_await_code: code, force_accept: true }), { status: 206, headers: { 'Content-Type': 'application/json', 'x-csrf-token': 'csrf-after-sign-in-0123456789' } });
+const latestTerms = () => json({ ts: 1765000000, is_html: false, content: tosText });
+const termsRoutes = (extra = {}) => ({ [tosPath]: latestTerms, [acceptPath]: () => accepted(), [logoutPathApi]: () => new Response(null, { status: 302 }), ...extra });
+const settle = async page => { for (let waited = 0; page.termsAccept.disabled && page.termsStatus.dataset.state !== 'error' && waited < 2000; waited += 10) await new Promise(resolve => setTimeout(resolve, 10)); };
+const press = async (page, button) => { await page[button].listeners.click(); for (let waited = 0; !page.assigned.length && !page.termsAccept.hidden && waited < 2000; waited += 10) await new Promise(resolve => setTimeout(resolve, 10)); };
+
+test('terms step after a password: the terms are shown as text, and agreeing sends Rauthy the code and goes on to the app', async () => {
+  const page = await signInPage({ email: 'new@example.com', password: 'pw', terms: true, routes: termsRoutes({ [authorizePath]: () => needsTerms() }) });
+  await settle(page);
+  assert.equal(page.termsBox.hidden, false);
+  assert.equal(page.signinUi.hidden, true, 'the sign-in form is put away');
+  assert.equal(page.termsText.textContent, tosText, 'Rauthy’s text is set as text, never as markup');
+  assert.deepEqual(page.assigned, [], 'nothing happens until the person answers');
+  await press(page, 'termsAccept');
+  const accept = page.calls.find(call => call.path === acceptPath);
+  assert.deepEqual(accept.body, { tos_ts: 1765000000, accept_code: 'await-1' });
+  assert.equal(accept.headers['X-CSRF-Token'], 'csrf-after-sign-in-0123456789', 'the token Rauthy sent with its 206 is used');
+  assert.deepEqual(page.assigned, [redirectTo]);
+});
+
+test('terms step: "I’m under 13" signs the browser out, explains class codes, and goes nowhere', async () => {
+  const page = await signInPage({ email: 'kid@example.com', password: 'pw', terms: true, routes: termsRoutes({ [authorizePath]: () => needsTerms() }) });
+  await settle(page);
+  await press(page, 'termsDecline');
+  assert.ok(!page.calls.some(call => call.path === acceptPath), 'nothing is accepted');
+  const out = page.calls.find(call => call.path === logoutPathApi);
+  assert.ok(out, 'the session is ended');
+  assert.equal(out.headers['X-CSRF-Token'], 'csrf-after-sign-in-0123456789');
+  assert.match(page.termsText.textContent, /13 and older[\s\S]*class code/);
+  assert.match(page.termsStatus.textContent, /signed out/);
+  assert.equal(page.termsAccept.hidden, true);
+  assert.equal(page.termsDecline.hidden, true);
+  assert.deepEqual(page.assigned, []);
+});
+
+test('terms step on the way in with an existing session (single sign-on), before any app gets a code', async () => {
+  const page = await signInPage({ loginAction: 'Refresh', terms: true, routes: termsRoutes({ '/auth/v1/oidc/authorize/refresh': () => needsTerms('await-sso') }) });
+  await settle(page);
+  assert.equal(page.termsBox.hidden, false);
+  assert.equal(page.continueBox.hidden, true, '"Signing you in" is put away');
+  assert.deepEqual(page.assigned, []);
+  await press(page, 'termsAccept');
+  assert.equal(page.calls.find(call => call.path === acceptPath).body.accept_code, 'await-sso');
+  assert.deepEqual(page.assigned, [redirectTo]);
+});
+
+test('terms step after "Continue as": the button leads to the terms, not straight to the app', async () => {
+  const page = await signInPage({ appQuery: 'client_id=rashio&redirect_uri=https%3A%2F%2Frashio.app%2Fcb&state=s&prompt=consent', offer: true,
+    routes: termsRoutes({ '/auth/v1/oidc/sessioninfo': signedIn, '/auth/v1/users/u1': profile, '/auth/v1/oidc/authorize/refresh': () => needsTerms('await-consent') }) });
+  page.consentButton.listeners.click();
+  await settle(page);
+  assert.equal(page.termsBox.hidden, false);
+  assert.equal(page.consentBox.hidden, true);
+  await press(page, 'termsAccept');
+  assert.equal(page.calls.find(call => call.path === acceptPath).body.accept_code, 'await-consent');
+  assert.deepEqual(page.assigned, [redirectTo]);
+});
+
+test('terms step after a passkey, with or without an email', async () => {
+  const page = await signInPage({ action: 'passkey', terms: true, routes: termsRoutes({ [startPath]: () => challenge(), [finishPath]: () => needsTerms('await-pk') }) });
+  await settle(page);
+  await press(page, 'termsAccept');
+  assert.equal(page.calls.find(call => call.path === acceptPath).body.accept_code, 'await-pk');
+  assert.deepEqual(page.assigned, [redirectTo]);
+  const resident = await signInPage({ action: 'passkey', terms: true, routes: termsRoutes({
+    [startPath]: () => challenge(), [finishPath]: () => json({ resident_key_token: 'rk' }, 202), [authorizePath]: () => needsTerms('await-rk') }) });
+  await settle(resident);
+  await press(resident, 'termsAccept');
+  assert.equal(resident.calls.find(call => call.path === acceptPath).body.accept_code, 'await-rk');
+  assert.deepEqual(resident.assigned, [redirectTo]);
+});
+
+test('terms step: if the terms cannot be read, or saving fails, the page says so and goes nowhere', async () => {
+  const unreadable = await signInPage({ email: 'a@example.com', password: 'pw', terms: true, routes: termsRoutes({ [authorizePath]: () => needsTerms(), [tosPath]: () => json({}, 500) }) });
+  await settle(unreadable);
+  assert.match(unreadable.termsStatus.textContent, /couldn’t be shown/);
+  assert.equal(unreadable.termsAccept.hidden, true);
+  assert.deepEqual(unreadable.assigned, []);
+  const noCode = await signInPage({ email: 'a@example.com', password: 'pw', terms: true, routes: termsRoutes({ [authorizePath]: () => json({}, 206) }) });
+  await settle(noCode);
+  assert.match(noCode.termsStatus.textContent, /couldn’t be shown/);
+  const refused = await signInPage({ email: 'a@example.com', password: 'pw', terms: true, routes: termsRoutes({ [authorizePath]: () => needsTerms(), [acceptPath]: () => json({ message: 'raw' }, 400) }) });
+  await settle(refused);
+  await press(refused, 'termsAccept');
+  assert.match(refused.termsStatus.textContent, /didn’t go through/);
+  assert.doesNotMatch(refused.termsStatus.textContent, /raw/);
+  assert.deepEqual(refused.assigned, []);
+  const profileStep = await signInPage({ email: 'a@example.com', password: 'pw', terms: true, routes: termsRoutes({ [authorizePath]: () => needsTerms(), [acceptPath]: () => new Response(null, { status: 205 }) }) });
+  await settle(profileStep);
+  await press(profileStep, 'termsAccept');
+  assert.deepEqual(profileStep.assigned, ['/account'], '205: Rauthy wants the profile completed');
+});
+
+test('terms step after Google: a new Google account must agree before it reaches the app', async () => {
+  const page = await returnPage({ routes: termsRoutes({ [callbackPath]: () => needsTerms('await-google') }) });
+  assert.equal(page.termsBox.hidden, false);
+  assert.equal(page.status.hidden, true, '"Finishing your sign-in" is put away');
+  assert.deepEqual(page.assigned, []);
+  noSecretsLeft(page);
+  await page.termsAccept.listeners.click();
+  for (let waited = 0; !page.assigned.length && waited < 2000; waited += 10) await new Promise(resolve => setTimeout(resolve, 10));
+  assert.deepEqual(page.calls.find(call => call.path === acceptPath).body, { tos_ts: 1765000000, accept_code: 'await-google' });
+  assert.deepEqual(page.assigned, [redirectTo]);
+  const under13 = await returnPage({ routes: termsRoutes({ [callbackPath]: () => needsTerms('await-google') }) });
+  await under13.termsDecline.listeners.click();
+  for (let waited = 0; !under13.termsAccept.hidden && waited < 2000; waited += 10) await new Promise(resolve => setTimeout(resolve, 10));
+  assert.ok(under13.calls.some(call => call.path === logoutPathApi), 'the new account’s session is ended');
+  assert.match(under13.termsText.textContent, /class code/);
+  assert.deepEqual(under13.assigned, []);
+});
+
+test('both pages carry the terms step markup, hidden until Rauthy asks, with links to the published Terms and Privacy Policy', async t => {
+  for (const [path, headers] of [['/auth/v1/oidc/authorize?client_id=rashio&redirect_uri=https%3A%2F%2Frashio.app%2Fcb', html], [callbackPath + returnQuery, html]]) {
+    const body = await (await worker.fetch(visit(path, headers), env)).text();
+    assert.match(body, /<div id="terms-step" hidden>/, path);
+    assert.match(body, /href="https:\/\/lefthanddev\.com\/terms"/, path);
+    assert.match(body, /href="https:\/\/lefthanddev\.com\/privacy"/, path);
+    assert.match(body, /I’m 13 or older, and I agree/, path);
+    assert.match(body, /I’m under 13/, path);
+  }
+  for (const script of [scripts.get('/signin/app.js'), scripts.get('/signin/provider.js')]) {
+    assert.doesNotMatch(script, /terms have changed/, 'the old dead end is gone');
+    assert.doesNotMatch(script, /termsText\.innerHTML|text\.innerHTML/, 'the terms are never set as markup');
+  }
 });

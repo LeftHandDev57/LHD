@@ -102,9 +102,72 @@ async function passkeyReply(purpose) {
     extensions: credential.getClientExtensionResults(),
     type: credential.type,
   }});
+  // 206: the passkey worked, but Rauthy wants the current terms accepted first (see termsStep).
+  if (finish.status === 206) return {terms: finish};
   if (finish.status !== 202) throw failed;
   const answer = await finish.json().catch(() => ({}));
   return {to: finish.headers.get('location') || answer.loc, answer};
+}
+
+// Rauthy answers 206 when the person has not accepted the current terms: their "I'm 13 or older" statement
+// and the LeftHandDev Terms and Privacy Policy. It hands no app a code until they do, on every way in
+// (password, passkey, an existing session, Google), and it keeps the record of who accepted what. This page
+// only shows the question and passes the answer on. Saying no signs this browser out.
+const termsShown = ['#signin-ui', '#signin-continue', '#signin-consent', '#provider-status', '#provider-back'];
+async function termsStep(result) {
+  const box = document.querySelector('#terms-step');
+  const text = document.querySelector('#terms-text');
+  const agree = document.querySelector('#terms-accept');
+  const decline = document.querySelector('#terms-decline');
+  const note = document.querySelector('#terms-status');
+  for (const selector of termsShown) { const node = document.querySelector(selector); if (node) node.hidden = true; }
+  box.hidden = false;
+  const stop = message => {
+    agree.hidden = true;
+    decline.hidden = true;
+    note.textContent = message;
+    note.dataset.state = 'error';
+  };
+  let code = '';
+  let tos = null;
+  try {
+    const answer = await result.json().catch(() => ({}));
+    code = typeof answer.tos_await_code === 'string' ? answer.tos_await_code : '';
+    const token = result.headers.get('x-csrf-token');
+    if (token) csrf = token;
+    const latest = await within(15000, signal => fetch('/auth/v1/tos/latest', {credentials: 'same-origin', headers: {Accept: 'application/json'}, signal}));
+    if (latest.status === 200) tos = await latest.json();
+  } catch {}
+  if (!code || !tos || !Number.isFinite(tos.ts)) return stop('The terms couldn’t be shown. Go back to the app and sign in again.');
+  text.textContent = String(tos.content ?? '');
+  agree.disabled = false;
+  decline.disabled = false;
+  if (agree.focus) agree.focus();
+  const yes = await new Promise(resolve => {
+    agree.addEventListener('click', () => resolve(true));
+    decline.addEventListener('click', () => resolve(false));
+  });
+  agree.disabled = true;
+  decline.disabled = true;
+  if (yes) {
+    note.textContent = 'Saving…';
+    try {
+      const done = await json('/auth/v1/tos/accept', {tos_ts: tos.ts, accept_code: code});
+      const to = done.headers.get('location');
+      if (done.status === 202 && to) return proceed(to);
+      if (done.status === 205) return window.location.assign('/account');
+    } catch {}
+    return stop('That didn’t go through. Go back to the app and sign in again.');
+  }
+  // Under 13: end the session Rauthy just started, so nothing stays signed in on this browser.
+  try {
+    await within(15000, signal => fetch('/auth/v1/oidc/logout', {method: 'POST', credentials: 'same-origin', redirect: 'manual', signal,
+      headers: {'X-CSRF-Token': csrf, 'Content-Type': 'application/x-www-form-urlencoded'}}));
+  } catch {}
+  text.textContent = 'LeftHandDev accounts are for people 13 and older. If you’re a student under 13, your teacher can give you a class code to join the class app instead.';
+  agree.hidden = true;
+  decline.hidden = true;
+  note.textContent = 'You’ve been signed out.';
 }
 `;
 
@@ -180,6 +243,7 @@ async function continueNow() {
   const body = {...base};
   for (const name of Object.keys(body)) if (body[name] === '') delete body[name];
   const result = await json('/auth/v1/oidc/authorize/refresh', body);
+  if (result.status === 206) { await termsStep(result); return true; }
   const to = result.status === 202 ? result.headers.get('location') : '';
   if (!to) return false;
   proceed(to, true);
@@ -241,12 +305,15 @@ async function solve(challenge) {
 }
 
 async function passkey(purpose) {
-  const {to, answer} = await passkeyReply(purpose);
+  const reply = await passkeyReply(purpose);
+  if (reply.terms) return termsStep(reply.terms);
+  const {to, answer} = reply;
   if (to) return proceed(to);
   // A passkey that was found without an email comes back as a token to finish the sign-in with.
   if (answer.resident_key_token) {
     const result = await authorize({resident_key_token: answer.resident_key_token});
     if (result.status === 202) return proceed(result.headers.get('location'));
+    if (result.status === 206) return termsStep(result);
   }
   throw failed;
 }
@@ -353,6 +420,7 @@ form.addEventListener('submit', async event => {
     await ready;
     const result = await authorize({email, ...(password ? {password} : {})});
     if (result.status === 202) return proceed(result.headers.get('location'));
+    if (result.status === 206) return await termsStep(result);
     if (result.status === 200) {
       const answer = await result.json();
       if (answer.active_otps) {
@@ -461,17 +529,18 @@ async function finish() {
     const answer = await result.json();
     if (answer.active_otps) { forget(); return say('This account asks for a code sent by email, which this page can’t take yet.'); }
     status.textContent = 'Confirm with your passkey…';
-    const {to} = await passkeyReply({Login: answer.code});
-    if (!to) throw failed;
+    const reply = await passkeyReply({Login: answer.code});
     forget();
-    return proceed(to);
+    if (reply.terms) return termsStep(reply.terms);
+    if (!reply.to) throw failed;
+    return proceed(reply.to);
   }
   forget();
   if (result.status === 403) return say('You already have a LeftHandDev account with this email. Sign in with your password or passkey instead.');
   if (result.status === 404) return say('There is no LeftHandDev account for that Google account.');
   if (result.status === 406) return say('This app needs a passkey. Sign in with your passkey instead.');
   if (result.status === 429) return say('Too many tries. Wait a moment, then try again.');
-  if (result.status === 206) return say('The terms have changed and this page can’t show them yet. Sign in with your password or passkey instead.');
+  if (result.status === 206) return termsStep(result);
   throw failed;
 }
 
@@ -520,12 +589,28 @@ const view = env => withConnect(page('Sign in', `
 ${googleBlock(env)}<p id="signin-status" role="status" aria-live="polite"></p>
 <p><a href="/signup/forgot">Forgot password?</a></p>
 </div>
+<div id="terms-step" hidden>
+<h2>One more step</h2>
+<p id="terms-text"></p>
+<p>Read the <a href="https://lefthanddev.com/terms">Terms</a> and the <a href="https://lefthanddev.com/privacy">Privacy Policy</a>.</p>
+<p><button id="terms-accept" type="button" disabled>I’m 13 or older, and I agree</button></p>
+<p><button id="terms-decline" type="button" class="quiet" disabled>I’m under 13</button></p>
+<p id="terms-status" role="status" aria-live="polite"></p>
+</div>
 <noscript>Enable JavaScript to sign in.</noscript>
 <script src="/signin/app.js" defer></script>`, 200, '<nav aria-label="Account"><a href="https://lefthanddev.com/signup/">Create an account</a></nav>'));
 
 const providerView = () => withConnect(page('Signing you in', `
 <p id="provider-status" role="status" aria-live="polite">Finishing your sign-in…</p>
 <p id="provider-back" hidden><a id="provider-back-link" href="/account">Back to sign in</a></p>
+<div id="terms-step" hidden>
+<h2>One more step</h2>
+<p id="terms-text"></p>
+<p>Read the <a href="https://lefthanddev.com/terms">Terms</a> and the <a href="https://lefthanddev.com/privacy">Privacy Policy</a>.</p>
+<p><button id="terms-accept" type="button" disabled>I’m 13 or older, and I agree</button></p>
+<p><button id="terms-decline" type="button" class="quiet" disabled>I’m under 13</button></p>
+<p id="terms-status" role="status" aria-live="polite"></p>
+</div>
 <noscript>Enable JavaScript to sign in.</noscript>
 <script src="/signin/provider.js" defer></script>`, 200, '<nav aria-label="Account"><a href="https://lefthanddev.com/signup/">Create an account</a></nav>'));
 
