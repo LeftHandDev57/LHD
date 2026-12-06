@@ -58,7 +58,9 @@ const toBase64Url = buffer => btoa(String.fromCharCode(...new Uint8Array(buffer)
 // Where the person goes once Rauthy has signed them in. appState is the app's own state value
 // from the address that started the sign-in.
 let appState = '';
-function proceed(location) {
+// replaceHistory: the page was only a step on the way (the person never saw a form), so leave no trace of it
+// in the history. Otherwise Back from the app would land here and be sent straight on to the app again.
+function proceed(location, replaceHistory = false) {
   const target = new URL(location, window.location.href);
   if (!['https:', 'http:'].includes(target.protocol)) throw failed;
   // Rauthy's built-in account client ends on its own callback screen. The session is already
@@ -66,7 +68,8 @@ function proceed(location) {
   if (appState === 'account' && target.origin === window.location.origin && target.pathname === '/auth/v1/oidc/callback') {
     return window.location.assign('/account');
   }
-  window.location.assign(target.href);
+  if (replaceHistory) window.location.replace(target.href);
+  else window.location.assign(target.href);
 }
 
 // purpose is {Login: code} after an email (and password) was accepted, or 'Discover' to let the
@@ -123,13 +126,69 @@ const base = {
   code_challenge_method: query.get('code_challenge_method') ?? 'S256',
 };
 appState = base.state;
+// prompt (OpenID Connect): none = never show a form, login = ask again even if signed in.
+const prompts = (query.get('prompt') ?? '').split(/\\s+/).filter(Boolean);
+const wantsNoForm = prompts.includes('none');
+const continueBox = document.querySelector('#signin-continue');
+const signinUi = document.querySelector('#signin-ui');
+// What Rauthy says about this visit: 'Refresh' means a valid session already exists.
+let action = 'None';
 // Rauthy starts the session and hands out its CSRF token when the authorize address is visited.
 // Ask for it as a script (not a page visit) so the request reaches Rauthy and not this page.
 async function start() {
-  const visit = await within(30000, signal => fetch(location.pathname + location.search, {credentials: 'same-origin', headers: {Accept: '*/*'}, signal}));
+  // redirect: 'manual' because with prompt=none and nobody signed in Rauthy answers with a redirect back
+  // to the app (error=login_required). A script cannot read that address, and following it would be
+  // refused by this page's policy, so the page says the same thing itself (see backToApp).
+  const visit = await within(30000, signal => fetch(location.pathname + location.search, {credentials: 'same-origin', headers: {Accept: '*/*'}, redirect: 'manual', signal}));
+  if (visit.type === 'opaqueredirect') {
+    if (wantsNoForm) return 'no-session';
+    throw failed;
+  }
   if (!visit.ok) throw failed;
-  csrf = (await visit.text()).match(/<template id="tpl_csrf_token">([\\w-]{16,128})<\\/template>/)?.[1] ?? '';
+  const html = await visit.text();
+  csrf = html.match(/<template id="tpl_csrf_token">([\\w-]{16,128})<\\/template>/)?.[1] ?? '';
   if (!csrf) throw failed;
+  action = html.match(/<template id="tpl_login_action">([A-Za-z]+)/)?.[1] ?? 'None';
+}
+
+// Send the person back to the app with an OpenID Connect error, for prompt=none. This is only ever done
+// after Rauthy has accepted the app and its return address (it answered the page visit above), and it
+// never shows a form, as prompt=none requires.
+function backToApp(error) {
+  const target = new URL(base.redirect_uri);
+  if (!['https:', 'http:'].includes(target.protocol)) throw failed;
+  target.searchParams.set('error', error);
+  if (base.state) target.searchParams.set('state', base.state);
+  target.searchParams.set('iss', window.location.origin + '/auth/v1/');
+  window.location.replace(target.href);
+}
+
+// Already signed in: Rauthy hands the app a new code on the strength of the session it already has, with
+// no password. If an app keeps sending the person straight back here (it refuses the code and starts
+// over), stop after three tries in half a minute and show the form instead of looping.
+const sameClient = 'lhd_continue_' + base.client_id;
+const recentContinues = () => {
+  try { return JSON.parse(sessionStorage.getItem(sameClient) ?? '[]').filter(at => Date.now() - at < 30000); } catch { return []; }
+};
+async function continueSignedIn() {
+  if (action !== 'Refresh' || recentContinues().length >= 3) return false;
+  try { sessionStorage.setItem(sameClient, JSON.stringify([...recentContinues(), Date.now()])); } catch {}
+  const body = {...base};
+  for (const name of Object.keys(body)) if (body[name] === '') delete body[name];
+  const result = await json('/auth/v1/oidc/authorize/refresh', body);
+  const to = result.status === 202 ? result.headers.get('location') : '';
+  if (!to) return false;
+  proceed(to, true);
+  return true;
+}
+function showContinue(on) {
+  continueBox.hidden = !on;
+  signinUi.hidden = on;
+  if (on) {
+    const other = new URL(location.href);
+    other.searchParams.set('prompt', 'login');
+    continueBox.querySelector('a').href = other.pathname + other.search;
+  }
 }
 
 async function solve(challenge) {
@@ -198,8 +257,16 @@ async function google() {
 
 const ready = (async () => {
   if (!base.client_id || !base.redirect_uri) throw failed;
-  await start();
-})().then(() => {
+  if (await start() === 'no-session') { backToApp('login_required'); return 'left'; }
+  if (action === 'Refresh') {
+    showContinue(true);
+    try { if (await continueSignedIn()) return 'left'; } catch {}
+    showContinue(false);
+  }
+  // prompt=none never shows a form: nobody could be signed in here, so tell the app.
+  if (wantsNoForm) { backToApp('login_required'); return 'left'; }
+})().then(left => {
+  if (left) return;
   button.disabled = false;
   passkeyButton.disabled = false;
   if (googleButton) googleButton.disabled = false;
@@ -276,8 +343,9 @@ passkeyButton.addEventListener('click', async () => {
   }
 });
 
-// Pressing Back from Google can bring this page back exactly as it was left, with everything locked.
-if (googleButton) window.addEventListener('pageshow', event => { if (event.persisted) busy(false); });
+// Pressing Back (from Google, or from an app we just sent the person to) can bring this page back exactly as
+// it was left, with everything locked or hidden. Start over so it looks at the session again.
+window.addEventListener('pageshow', event => { if (event.persisted) window.location.reload(); });
 
 if (googleButton) googleButton.addEventListener('click', async () => {
   busy(true, 'Taking you to Google…');
@@ -375,6 +443,8 @@ const googleBlock = env => googleProviderId(env)
   : '';
 
 const view = env => withConnect(page('Sign in', `
+<p id="signin-continue" role="status" hidden>Signing you in… <a href="/account">Use a different account</a></p>
+<div id="signin-ui">
 <p>Use your LeftHandDev account. One sign-in works across every app.</p>
 <form id="signin" method="post" action="javascript:void(0)">
 <label for="email">Email address</label>
@@ -386,6 +456,7 @@ const view = env => withConnect(page('Sign in', `
 <p><button id="passkey" type="button" class="quiet" disabled>Sign in with a passkey</button></p>
 ${googleBlock(env)}<p id="signin-status" role="status" aria-live="polite"></p>
 <p><a href="/signup/forgot">Forgot password?</a></p>
+</div>
 <noscript>Enable JavaScript to sign in.</noscript>
 <script src="/signin/app.js" defer></script>`, 200, '<nav aria-label="Account"><a href="https://lefthanddev.com/signup/">Create an account</a></nav>'));
 

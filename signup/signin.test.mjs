@@ -133,6 +133,8 @@ test('the account page and the sign-out page are branded and served without call
 // What the sign-in page does with each answer Rauthy can give, run against a stand-in for Rauthy and a
 // stand-in for the browser's passkey prompt. Nothing here touches a network.
 const rauthyPage = '<template id="tpl_csrf_token">abcdefghijklmnopqrstuvwxyz012345</template>';
+// What Rauthy's authorize page says about the visit: None, or Refresh when a valid session already exists.
+const rauthyPageFor = loginAction => rauthyPage + `<template id="tpl_login_action">${loginAction}</template>`;
 const redirectTo = 'https://rashio.app/api/lhd/callback?code=c&state=s';
 const googleId = '01JSuJ7kecsgMHMGs85X0zvY';
 const googleStart = '/auth/v1/providers/login';
@@ -140,7 +142,11 @@ const googleUrl = 'https://accounts.google.com/o/oauth2/v2/auth?client_id=x&stat
 
 // promptHangs: the passkey prompt never answers. fastTimers: the page's give-up timers fire after 30 ms
 // instead of a minute, so a step that never answers can be tested.
-async function signInPage({ routes, email = '', password = '', action = 'submit', passkeyFails = false, promptHangs = false, fastTimers = false, google = false, appQuery = undefined }) {
+// loginAction: what Rauthy says about the session. visitAnswer: replaces Rauthy's answer to the page visit
+// (for the redirect Rauthy gives prompt=none with nobody signed in). session: what this tab already remembers.
+// leaves: the page is expected to send the person away on its own, so it never becomes ready.
+async function signInPage({ routes = {}, email = '', password = '', action = 'submit', passkeyFails = false, promptHangs = false, fastTimers = false, google = false, appQuery = undefined,
+  loginAction = 'None', visitAnswer = undefined, session = {}, leaves = false }) {
   const calls = [];
   const stored = {};
   const localStorage = { setItem: (name, value) => { stored[name] = value; } };
@@ -152,20 +158,29 @@ async function signInPage({ routes, email = '', password = '', action = 'submit'
   const submit = element();
   const passkey = element({ disabled: true });
   const status = element();
+  const anchor = element();
+  const continueBox = element({ hidden: true, querySelector: () => anchor });
+  const signinUi = element({ hidden: false });
+  const reloaded = [];
+  const replaced = [];
+  const sessionStorage = { getItem: name => session[name] ?? null, setItem: (name, value) => { session[name] = value; } };
   const form = element({ elements: { email: element({ value: email }), password: element({ value: password }) },
     querySelector: () => submit });
   const googleButton = google ? element({ disabled: true, dataset: { provider: googleId } }) : undefined;
-  const document = { querySelector: selector => ({ '#signin': form, '#signin-status': status, '#passkey': passkey, '#google': googleButton })[selector] };
+  const document = { querySelector: selector => ({ '#signin': form, '#signin-status': status, '#passkey': passkey, '#google': googleButton, '#signin-continue': continueBox, '#signin-ui': signinUi })[selector] };
   const href = 'https://login.example/auth/v1/oidc/authorize?' + (appQuery ?? 'client_id=rashio&redirect_uri=https%3A%2F%2Frashio.app%2Fcb&state=s&nonce=n&code_challenge=x&code_challenge_method=S256&scope=openid+email');
   const url = new URL(href);
   const location = { pathname: url.pathname, search: url.search, href };
-  const window = { location: { href, origin: url.origin, assign: target => assigned.push(target) },
+  const window = { location: { href, origin: url.origin, assign: target => assigned.push(target), replace: target => { assigned.push(target); replaced.push(target); }, reload: () => reloaded.push(true) },
     addEventListener: (type, fn) => { window.listeners[type] = fn; }, listeners: {} };
   const fetch = async (input, init = {}) => {
     const path = new URL(input, href).pathname;
     const body = init.body ? JSON.parse(init.body) : undefined;
     calls.push({ path, body, headers: init.headers });
-    if (path === '/auth/v1/oidc/authorize' && !init.method) return new Response(rauthyPage);
+    if (path === '/auth/v1/oidc/authorize' && !init.method) {
+      calls.at(-1).redirect = init.redirect;
+      return visitAnswer ? visitAnswer() : new Response(rauthyPageFor(loginAction));
+    }
     if (path === '/auth/v1/pow') return new Response('1:10:1700000000:salt');
     const route = routes[path];
     if (!route) throw new Error('unexpected call ' + path);
@@ -182,16 +197,20 @@ async function signInPage({ routes, email = '', password = '', action = 'submit'
       response: { authenticatorData: Uint8Array.of(3), clientDataJSON: Uint8Array.of(4), signature: Uint8Array.of(5), userHandle: null } };
   } } };
   const timer = fastTimers ? (fn) => setTimeout(fn, 30) : setTimeout;
-  const context = vm.createContext({ document, location, window, fetch, navigator, localStorage, TextEncoder, crypto, URL, URLSearchParams, atob, btoa, Response,
+  const context = vm.createContext({ document, location, window, fetch, navigator, localStorage, sessionStorage, TextEncoder, crypto, URL, URLSearchParams, atob, btoa, Response,
     AbortController, setTimeout: timer, clearTimeout });
   vm.runInContext(scripts.get('/signin/app.js'), context);
-  for (let waited = 0; passkey.disabled && waited < 2000; waited += 10) await new Promise(resolve => setTimeout(resolve, 10));
+  for (let waited = 0; passkey.disabled && !(leaves && assigned.length) && waited < 2000; waited += 10) await new Promise(resolve => setTimeout(resolve, 10));
+  if (leaves) {
+    for (let waited = 0; !assigned.length && waited < 1000; waited += 10) await new Promise(resolve => setTimeout(resolve, 10));
+    return { calls, assigned, replaced, status, submit, passkey, continueBox, anchor, signinUi, reloaded, session, window };
+  }
   assert.equal(passkey.disabled, false, 'the page is ready once it has Rauthy’s token: ' + status.textContent);
   if (googleButton) assert.equal(googleButton.disabled, false, 'the Google button is ready at the same time');
   if (action === 'submit') await form.listeners.submit({ preventDefault() {} });
   else if (action === 'google') await googleButton.listeners.click();
   else await passkey.listeners.click();
-  return { calls, assigned, prompts, signals, status, submit, passkey, google: googleButton, stored, window, password: form.elements.password };
+  return { calls, assigned, prompts, signals, status, submit, passkey, google: googleButton, stored, window, password: form.elements.password, continueBox, anchor, signinUi, reloaded, replaced, session };
 }
 
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -414,16 +433,121 @@ test('every button is locked while Google sign-in is under way', async () => {
   assert.equal(during.passkey.disabled, true);
 });
 
-test('coming Back from Google to the saved page unlocks it, and a fresh load is left alone', async () => {
+test('coming Back to the saved page (from Google or from an app) starts it over, and a fresh load is left alone', async () => {
   const page = await signInPage({ google: true, action: 'google', routes: { [googleStart]: () => new Response('t', { status: 202, headers: { Location: googleUrl } }) } });
   assert.equal(page.google.disabled, true);
   page.window.listeners.pageshow({ persisted: false });
-  assert.equal(page.google.disabled, true, 'a fresh load is not a return');
+  assert.equal(page.reloaded.length, 0, 'a fresh load is not a return');
   page.window.listeners.pageshow({ persisted: true });
-  assert.equal(page.google.disabled, false);
+  assert.equal(page.reloaded.length, 1, 'a restored page looks at the session again instead of staying locked or hidden');
+});
+
+// ---- Single sign-on: already signed in, continue ---------------------------------------------------------
+const refreshPath = '/auth/v1/oidc/authorize/refresh';
+const accepted = () => new Response(null, { status: 202, headers: { Location: redirectTo } });
+const refusedRefresh = () => json({ message: 'no session' }, 401);
+const redirectAnswer = () => ({ type: 'opaqueredirect', ok: false, status: 0 });
+const errorBack = 'https://rashio.app/cb?error=login_required&state=s&iss=https%3A%2F%2Flogin.example%2Fauth%2Fv1%2F';
+
+test('signed in already: the page continues with the session and never shows the form or asks for a password', async () => {
+  const page = await signInPage({ loginAction: 'Refresh', leaves: true, routes: { [refreshPath]: accepted } });
+  assert.deepEqual(page.assigned, [redirectTo]);
+  assert.deepEqual(page.replaced, [redirectTo], 'the page leaves no history entry, so Back from the app is not a trap');
+  assert.equal(page.signinUi.hidden, true, 'the sign-in form is not shown');
+  assert.equal(page.continueBox.hidden, false, 'a short "signing you in" message is');
+  assert.deepEqual(page.calls.map(call => call.path), [authorizePath, refreshPath], 'no proof-of-work and no password request');
+  const refresh = page.calls[1];
+  assert.equal(refresh.headers['X-CSRF-Token'], 'abcdefghijklmnopqrstuvwxyz012345');
+  assert.deepEqual(refresh.body, { client_id: 'rashio', redirect_uri: 'https://rashio.app/cb', state: 's', nonce: 'n', scopes: ['openid', 'email'],
+    code_challenge: 'x', code_challenge_method: 'S256' });
+});
+
+test('signed in already, an app with no nonce: the empty value is left out of the request', async () => {
+  const page = await signInPage({ loginAction: 'Refresh', leaves: true, routes: { [refreshPath]: accepted },
+    appQuery: 'client_id=opencloud&redirect_uri=https%3A%2F%2Fdrive.example%2Fcb&state=s&code_challenge=x&code_challenge_method=S256&scope=openid' });
+  assert.equal('nonce' in page.calls[1].body, false);
+  assert.deepEqual(page.assigned, [redirectTo]);
+});
+
+test('signed in already, but Rauthy will not continue: the form comes back so the person can sign in', async () => {
+  const page = await signInPage({ loginAction: 'Refresh', routes: { [refreshPath]: refusedRefresh }, action: 'none' });
+  assert.deepEqual(page.assigned, []);
+  assert.equal(page.signinUi.hidden, false, 'the form is shown again');
+  assert.equal(page.continueBox.hidden, true);
   assert.equal(page.submit.disabled, false);
-  assert.equal(page.passkey.disabled, false);
-  assert.equal(page.status.textContent, '');
+});
+
+test('an app that keeps bouncing the person back here does not loop: after three tries the form is shown', async () => {
+  const recent = JSON.stringify([Date.now() - 1000, Date.now() - 2000, Date.now() - 3000]);
+  const page = await signInPage({ loginAction: 'Refresh', action: 'none', session: { lhd_continue_rashio: recent }, routes: {} });
+  assert.equal(page.calls.some(call => call.path === refreshPath), false, 'no more automatic continues');
+  assert.equal(page.signinUi.hidden, false);
+  // Old entries do not count.
+  const old = JSON.stringify([Date.now() - 60000, Date.now() - 61000, Date.now() - 62000]);
+  const again = await signInPage({ loginAction: 'Refresh', leaves: true, session: { lhd_continue_rashio: old }, routes: { [refreshPath]: accepted } });
+  assert.deepEqual(again.assigned, [redirectTo]);
+  assert.equal(JSON.parse(again.session.lhd_continue_rashio).length, 1, 'only the recent try is kept');
+});
+
+test('the "use a different account" link asks Rauthy to sign in again (prompt=login)', async () => {
+  const page = await signInPage({ loginAction: 'Refresh', leaves: true, routes: { [refreshPath]: accepted } });
+  const link = new URL(page.anchor.href, 'https://login.example');
+  assert.equal(link.pathname, '/auth/v1/oidc/authorize');
+  assert.equal(link.searchParams.get('prompt'), 'login');
+  assert.equal(link.searchParams.get('client_id'), 'rashio');
+  assert.equal(link.searchParams.get('state'), 's');
+});
+
+test('nobody signed in: Rauthy’s answer is not followed, and the ordinary form works as before', async () => {
+  const page = await signInPage({ routes: { [authorizePath]: () => new Response(null, { status: 202, headers: { Location: redirectTo } }) } });
+  assert.equal(page.calls[0].redirect, 'manual', 'the page visit is never followed to another site');
+  assert.deepEqual(page.assigned, [redirectTo]);
+  assert.deepEqual(page.replaced, [], 'after typing a password the sign-in page stays in the history, as before');
+});
+
+test('prompt=none with nobody signed in goes straight back to the app with login_required, and shows no form', async () => {
+  for (const prompt of ['none', 'none+consent']) {
+    const page = await signInPage({ visitAnswer: redirectAnswer, leaves: true,
+      appQuery: 'client_id=rashio&redirect_uri=https%3A%2F%2Frashio.app%2Fcb&state=s&nonce=n&code_challenge=x&code_challenge_method=S256&scope=openid&prompt=' + prompt });
+    assert.deepEqual(page.assigned, [errorBack], prompt);
+    assert.deepEqual(page.replaced, [errorBack], 'no history entry for a page that showed nothing');
+    assert.equal(page.calls.length, 1, 'only the visit: no password, no proof-of-work');
+  }
+});
+
+test('prompt=none keeps any query already on the return address, and leaves state out when the app sent none', async () => {
+  const page = await signInPage({ visitAnswer: redirectAnswer, leaves: true,
+    appQuery: 'client_id=rashio&redirect_uri=https%3A%2F%2Frashio.app%2Fcb%3Fa%3D1&code_challenge=x&code_challenge_method=S256&scope=openid&prompt=none' });
+  const sent = new URL(page.assigned[0]);
+  assert.equal(sent.searchParams.get('a'), '1');
+  assert.equal(sent.searchParams.get('error'), 'login_required');
+  assert.equal(sent.searchParams.has('state'), false);
+});
+
+test('prompt=none signed in: continues without a form; if Rauthy will not, the app is told login_required', async () => {
+  const q = 'client_id=rashio&redirect_uri=https%3A%2F%2Frashio.app%2Fcb&state=s&nonce=n&code_challenge=x&code_challenge_method=S256&scope=openid&prompt=none';
+  const ok = await signInPage({ loginAction: 'Refresh', leaves: true, appQuery: q, routes: { [refreshPath]: accepted } });
+  assert.deepEqual(ok.assigned, [redirectTo]);
+  const no = await signInPage({ loginAction: 'Refresh', leaves: true, appQuery: q, routes: { [refreshPath]: refusedRefresh } });
+  assert.deepEqual(no.assigned, [errorBack]);
+});
+
+test('prompt=none never shows the form, even if Rauthy offers a sign-in instead of continuing', async () => {
+  const page = await signInPage({ loginAction: 'None', leaves: true,
+    appQuery: 'client_id=rashio&redirect_uri=https%3A%2F%2Frashio.app%2Fcb&state=s&code_challenge=x&code_challenge_method=S256&scope=openid&prompt=none' });
+  assert.deepEqual(page.assigned, [errorBack]);
+});
+
+test('a redirect from Rauthy WITHOUT prompt=none is not trusted: nowhere is the person sent', async () => {
+  const page = await signInPage({ visitAnswer: redirectAnswer, action: 'none', routes: {} }).catch(error => error);
+  // The page never becomes ready (it says it cannot sign in) and goes nowhere.
+  assert.ok(page instanceof Error, 'the page stays unready');
+});
+
+test('prompt=none refuses to send a return address that is not a web address', async () => {
+  const page = await signInPage({ visitAnswer: redirectAnswer, leaves: true,
+    appQuery: 'client_id=rashio&redirect_uri=javascript%3Aalert(1)&state=s&code_challenge=x&code_challenge_method=S256&scope=openid&prompt=none' });
+  assert.deepEqual(page.assigned, []);
 });
 
 // ---- The page Google sends the person back to ---------------------------------------------------------
