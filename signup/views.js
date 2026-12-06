@@ -76,7 +76,7 @@ export function signupPage(error = '', options = null) {
     return page('Create a LeftHandDev account', `
 <p>Use one account across LeftHandDev apps.</p>
 ${options.inviteOnly ? '<p>Signup is by invitation. Enter the email address your invitation was sent to.</p>' : ''}
-<p><a href="${escapeHtml(alternateUrl)}">${kind === 'personal' ? 'Choose a @lefthanddev.com address' : 'Sign up with an email you already own'}</a></p>
+${kind === 'personal' && options.brandedByInvitation ? '' : `<p><a href="${escapeHtml(alternateUrl)}">${kind === 'personal' ? 'Choose a @lefthanddev.com address' : 'Sign up with an email you already own'}</a></p>`}
 ${error ? `<p role="alert">${escapeHtml(error)}</p>` : ''}
 <form method="post" action="/signup">
 <input type="hidden" name="source" value="${escapeHtml(source)}">

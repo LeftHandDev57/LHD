@@ -25,6 +25,11 @@ function signupMode(env) {
   return mode === '1' || mode === 'invite' ? mode : '0';
 }
 
+// In public mode (LHD_PUBLIC_SIGNUP=1) anyone may sign up with an email address they already own.
+// A @lefthanddev.com address is different: it creates a real forwarding address on our mail
+// server, so it stays by invitation unless LHD_OPEN_BRANDED_SIGNUP=1 is set deliberately.
+const brandedNeedsInvite = env => signupMode(env) === '1' && env.LHD_OPEN_BRANDED_SIGNUP !== '1';
+
 async function invited(env, email) {
   if ((env.LHD_SIGNUP_INVITED_EMAILS ?? '').split(',').some(address => address.trim().toLowerCase() === email)) return true;
   return Boolean(await env.SIGNUPS.prepare('SELECT 1 FROM signup_invites WHERE email = ? AND expires_at > ?')
@@ -35,7 +40,7 @@ const unavailable = () => page('Address unavailable', '<p>Choose another LeftHan
 function signupOptions(env, fields) {
   if (env.FIRST_PARTY_SIGNUP !== '1' ||
       (env.FIRST_PARTY_CANARY_EMAIL && fields.get('pilot') !== '1')) return null;
-  return { ...destination(fields.get('source'), fields.get('return')), pilot: Boolean(env.FIRST_PARTY_CANARY_EMAIL), SIGNUP_LOOPBACK: env.SIGNUP_LOOPBACK, inviteOnly: signupMode(env) === 'invite', kind: fields.get('kind') === 'branded' ? 'branded' : 'personal' };
+  return { ...destination(fields.get('source'), fields.get('return')), pilot: Boolean(env.FIRST_PARTY_CANARY_EMAIL), SIGNUP_LOOPBACK: env.SIGNUP_LOOPBACK, inviteOnly: signupMode(env) === 'invite', brandedByInvitation: brandedNeedsInvite(env), kind: fields.get('kind') === 'branded' ? 'branded' : 'personal' };
 }
 
 const addressOf = signup => signup.kind === 'personal' ? signup.recovery_email : signup.name + '@lefthanddev.com';
@@ -58,6 +63,9 @@ async function sendVerification(env, request, fields) {
   }
   if (signupMode(env) === 'invite' && !(await invited(env, email))) {
     return inviteInbox();
+  }
+  if (kind === 'branded' && brandedNeedsInvite(env) && !(await invited(env, email))) {
+    return signupPage('A @lefthanddev.com address is by invitation. Sign up with an email you already own instead.', options);
   }
   const ip = request.headers.get('CF-Connecting-IP') ?? 'unknown';
   const emailDigest = await sha256(email);
@@ -137,6 +145,8 @@ async function confirm(env, fields) {
   if (signupMode(env) === '0' && !existing?.rauthy_id) return signupPaused(403);
   const inviteOnly = signupMode(env) === 'invite';
   if (inviteOnly && !existing?.rauthy_id && (!existing || !(await invited(env, existing.recovery_email)))) return inviteRequired();
+  if (existing?.kind === 'branded' && !existing.rauthy_id && brandedNeedsInvite(env) &&
+      !(await invited(env, existing.recovery_email))) return inviteRequired();
   if (!existing) {
     return page('Verification link expired', '<p><a href="/signup">Start signup again</a> to get a new link.</p>', 410);
   }

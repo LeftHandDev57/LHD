@@ -105,6 +105,8 @@ function environment(t, overrides = {}) {
     RECOVERY_LIMIT: { limit: async () => ({ success: true }) },
     SITE_ORIGIN: origin,
     LHD_PUBLIC_SIGNUP: '1',
+    // Older tests build @lefthanddev.com addresses without invitations; production leaves this unset.
+    LHD_OPEN_BRANDED_SIGNUP: '1',
     STALWART_URL: 'https://mail.example/jmap/',
     RAUTHY_URL: 'https://login.example/auth/v1',
     RAUTHY_KEY: 'test',
@@ -185,6 +187,56 @@ test('invite-only signup verifies mailbox ownership and permits one account per 
   await app.post('/signup', { kind: 'branded', name: 'second-account', email: 'invited@example.com' });
   assert.equal((await app.post('/signup/verify', { code: app.code() })).status, 409);
   assert.equal(app.accounts.size, 1);
+});
+
+// Production shape: first-party signup, public mode, LHD_OPEN_BRANDED_SIGNUP unset.
+const openMode = (t, extra = {}) => {
+  const app = environment(t, { FIRST_PARTY_SIGNUP: '1', SETUP_ORIGIN: 'https://login.example', ...extra });
+  delete app.env.LHD_OPEN_BRANDED_SIGNUP;
+  return app;
+};
+
+test('open signup: a stranger signs up with their own email and gets an account, no invitation needed', async t => {
+  const app = openMode(t);
+  const form = await (await app.get('/signup?source=bookshelf&return=%2F')).text();
+  assert.match(form, /Email address/);
+  assert.ok(!/by invitation/.test(form), 'the page no longer says signup is by invitation');
+  const sent = await app.post('/signup', { kind: 'personal', email: 'stranger@example.com', source: 'bookshelf', return: '/' });
+  assert.match(await sent.text(), /Check your inbox/);
+  assert.equal(app.email.length, 1);
+  assert.equal(app.email[0].to, 'stranger@example.com');
+  assert.equal(app.accounts.size, 0, 'nothing is created before the mailbox is verified');
+  assert.equal((await app.post('/signup/verify', { code: app.code() })).status, 200);
+  assert.deepEqual([...app.accounts], ['stranger@example.com']);
+  assert.equal(app.routes.length, 0, 'no forwarding address is made for a personal account');
+});
+
+test('open signup keeps @lefthanddev.com addresses by invitation: hidden, refused when asked, refused at verify', async t => {
+  const app = openMode(t, { LHD_SIGNUP_INVITED_EMAILS: 'invited@example.com' });
+  const form = await (await app.get('/signup?source=bookshelf&return=%2F')).text();
+  assert.ok(!/Choose a @lefthanddev.com address/.test(form), 'no link to the branded form in open mode');
+
+  const refused = await app.post('/signup', { kind: 'branded', name: 'ceo', email: 'stranger@example.com', source: 'bookshelf', return: '/' });
+  assert.equal(refused.status, 400);
+  assert.match(await refused.text(), /by invitation/);
+  assert.equal(app.email.length, 0, 'no mail is sent');
+  assert.equal(app.routes.length, 0);
+
+  // A branded request that got into the table anyway (an older request, or a bug) still can't be confirmed.
+  const id = 'forced-row';
+  const { sha256 } = await import('./request.js');
+  const code = 'ab'.repeat(32);
+  app.db.prepare(`INSERT INTO signups (id, token_hash, name, recovery_email, expires_at, kind, source, return_path)
+    VALUES (?, ?, 'ceo', 'stranger@example.com', ?, 'branded', 'bookshelf', '/')`).run(id, await sha256(code), Date.now() + 600000);
+  assert.equal((await app.post('/signup/verify', { code })).status, 403);
+  assert.equal(app.accounts.size, 0);
+  assert.equal(app.routes.length, 0, 'no forwarding address was created');
+
+  // An invited address may still choose one.
+  const ok = await app.post('/signup', { kind: 'branded', name: 'invited-teacher', email: 'INVITED@example.com', source: 'bookshelf', return: '/' });
+  assert.match(await ok.text(), /Check your inbox/);
+  assert.equal((await app.post('/signup/verify', { code: app.code() })).status, 200);
+  assert.deepEqual([...app.accounts], ['invited-teacher@lefthanddev.com']);
 });
 
 test('paused signup blocks new accounts and allows already-created accounts to finish setup', async t => {

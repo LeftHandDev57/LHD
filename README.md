@@ -63,7 +63,15 @@ scratch files such as `.wrangler/` or `.playwright-cli/`.
 
 ## Account signup
 
-Production uses invite-only signup with `LHD_PUBLIC_SIGNUP=invite`. Store the
+`LHD_PUBLIC_SIGNUP` has three modes. `1` is open signup: anyone can create an
+account with an email address they already own, after verifying the mailbox
+(rate limited per visitor and per address). In that mode a `@lefthanddev.com`
+address, which creates a real forwarding address on our mail server, stays by
+invitation unless `LHD_OPEN_BRANDED_SIGNUP=1` is set; leave that unset. `0`
+pauses all new signup. `invite` (described next) admits only invited addresses.
+Which mode production runs is the value in `signup/wrangler.toml`.
+
+In invite mode, store the
 comma-separated addresses of intended invitees in the Worker secret
 `LHD_SIGNUP_INVITED_EMAILS`. An empty or missing list admits nobody. Share the
 normal `/signup` link with invitees. Each must verify the exact invited email
@@ -71,7 +79,6 @@ address before creating either a personal or a branded account. The Worker
 checks the list again at verification, so removing an address revokes an
 unused invitation. People with an existing identity can finish account setup,
 sign in, and reset their passwords. Rauthy's native self-registration is off.
-Use `LHD_PUBLIC_SIGNUP=0` to pause all new signup or `1` for open signup.
 
 The invitation administrator signs in at `/signup/admin` and can email a
 seven-day invitation. The Worker checks the immutable Rauthy subject in
