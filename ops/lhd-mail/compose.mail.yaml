@@ -1,0 +1,32 @@
+# LeftHandDev Mail for every mailbox: MailCraft signed in with LeftHandDev, against the main mail server.
+# Settings that are not secret live here; the client secret is MAIL_OIDC_SECRET in a mode-0600 .env file.
+name: lhd-mail
+
+services:
+  lhd-mail-webmail:
+    build: ./mailcraft
+    environment:
+      MAIL_TITLE: LeftHandDev Mail
+      MAIL_ORIGIN: ${MAIL_ORIGIN:-https://mail.lefthanddev.com}
+      MAIL_ISSUER: https://login.lefthanddev.com/auth/v1/
+      MAIL_JMAP_SESSION: ${MAIL_JMAP_SESSION:?set the JMAP session URL of the main mail server}
+      MAIL_CLIENT_ID: ${MAIL_CLIENT_ID:?set the OIDC client id}
+      MAIL_GROUP: ${MAIL_GROUP:?set the group that grants a mailbox}
+      MAIL_DOMAIN: lefthanddev.com
+      MAIL_FRAME_ANCESTORS: https://drive.lefthanddev.com
+      MAIL_SENDING_ACCOUNTS: "*"
+      MAIL_OIDC_SECRET: ${MAIL_OIDC_SECRET:-}
+    ports:
+      - "127.0.0.1:${MAIL_WEBMAIL_PORT:-18744}:3000"
+    networks:
+      - frontend
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/healthz').then(r => { if (!r.ok) process.exit(1) }).catch(() => process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+
+networks:
+  frontend:
+    external: true
+    name: ${MAIL_FRONTEND_NETWORK:-pangolin_frontend}

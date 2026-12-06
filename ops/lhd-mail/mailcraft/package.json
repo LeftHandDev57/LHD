@@ -1,5 +1,8 @@
 {
-  "name": "lhd-mailcraft-pilot",
+  "name": "lhd-mailcraft",
+  "scripts": {
+    "test": "node --test lib.test.mjs server.test.mjs"
+  },
   "private": true,
   "type": "module",
   "dependencies": {

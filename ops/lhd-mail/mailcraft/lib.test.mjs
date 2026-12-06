@@ -1,0 +1,105 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  cleanCredentialId, cleanDescription, confirmMailbox, loadConfig, profileAllowed, securityHeaders,
+} from './lib.mjs';
+
+const env = {
+  MAIL_ORIGIN: 'https://mail.example.test',
+  MAIL_ISSUER: 'https://login.example.test/auth/v1/',
+  MAIL_JMAP_SESSION: 'https://jmap.example.test/jmap/session',
+  MAIL_CLIENT_ID: 'mail-client',
+  MAIL_GROUP: 'mail-users',
+  MAIL_DOMAIN: 'lefthanddev.com',
+};
+const config = loadConfig(env);
+const member = { email: 'ada@lefthanddev.com', email_verified: true, groups: ['mail-users'] };
+const mailbox = (email = 'ada@lefthanddev.com', capabilities = {}) => ({
+  username: email,
+  primaryAccounts: { 'urn:ietf:params:jmap:mail': 'a' },
+  accounts: { a: { isPersonal: true, isReadOnly: false, accountCapabilities: capabilities } },
+});
+
+test('settings are required and validated', () => {
+  assert.throws(() => loadConfig({ ...env, MAIL_CLIENT_ID: '' }), /Missing settings: MAIL_CLIENT_ID/);
+  assert.throws(() => loadConfig({ ...env, MAIL_ORIGIN: 'http://mail.example.test' }), /HTTPS/);
+  assert.equal(loadConfig({ ...env, MAIL_ORIGIN: 'http://mail.example.test', MAIL_DEVELOPMENT: '1' }).site.protocol, 'http:');
+  assert.throws(() => loadConfig({ ...env, MAIL_FRAME_ANCESTORS: 'https://drive.example.test/path' }), /origin with no path/);
+  assert.throws(() => loadConfig({ ...env, MAIL_FRAME_ANCESTORS: 'http://drive.example.test' }), /HTTPS/);
+  assert.throws(() => loadConfig({ ...env, MAIL_FRAME_ANCESTORS: '*' }), /URL/);
+  assert.throws(() => loadConfig({ ...env, MAIL_DOMAIN: 'lefthanddev.com/x' }), /domain name/);
+});
+
+test('only verified members with an address on the mail domain pass the profile gate', () => {
+  assert.equal(profileAllowed(config, member), true);
+  assert.equal(profileAllowed(config, { ...member, email_verified: false }), false);
+  assert.equal(profileAllowed(config, { ...member, email_verified: 'true' }), false);
+  assert.equal(profileAllowed(config, { ...member, email: 'svc@rashio.app' }), false);
+  assert.equal(profileAllowed(config, { ...member, email: 'ada@lefthanddev.com.evil.test' }), false);
+  assert.equal(profileAllowed(config, { ...member, email: 'ada@lefthanddevXcom' }), false);
+  assert.equal(profileAllowed(config, { ...member, email: 'Ada@lefthanddev.com' }), false);
+  assert.equal(profileAllowed(config, { ...member, groups: [] }), false);
+  assert.equal(profileAllowed(config, { ...member, groups: 'mail-users' }), false);
+  // Rauthy's client restriction is a prefix match; the server must insist on the exact group.
+  assert.equal(profileAllowed(config, { ...member, groups: ['mail-users-pilot'] }), false);
+  assert.equal(profileAllowed(config, { ...member, groups: ['mail-users-plus'] }), false);
+});
+
+test('a refused profile never reaches the mail server (Stalwart would create the mailbox)', async () => {
+  for (const profile of [
+    { ...member, email: 'svc@rashio.app' },
+    { ...member, email_verified: false },
+    { ...member, groups: ['mail-users-pilot'] },
+  ]) {
+    let jmapCalls = 0;
+    await assert.rejects(confirmMailbox(config, {
+      userInfo: async () => profile,
+      jmapSession: async () => { jmapCalls += 1; return mailbox(profile.email); },
+    }, 'token', 'sub'), /membership/);
+    assert.equal(jmapCalls, 0, profile.email);
+  }
+});
+
+test('the mailbox must belong to the same address and be writable', async () => {
+  const deps = session => ({ userInfo: async () => member, jmapSession: async () => session });
+  assert.equal(await confirmMailbox(config, deps(mailbox()), 't', 's'), 'ada@lefthanddev.com');
+  await assert.rejects(confirmMailbox(config, deps(mailbox('bob@lefthanddev.com')), 't', 's'), /provisioned/);
+  const readOnly = mailbox(); readOnly.accounts.a.isReadOnly = true;
+  await assert.rejects(confirmMailbox(config, deps(readOnly), 't', 's'), /provisioned/);
+  const shared = mailbox(); shared.accounts.a.isPersonal = false;
+  await assert.rejects(confirmMailbox(config, deps(shared), 't', 's'), /provisioned/);
+});
+
+test('sending is allowed for everyone by default, or only for listed accounts', async () => {
+  const sender = mailbox('ada@lefthanddev.com', { 'urn:ietf:params:jmap:submission': {} });
+  const deps = { userInfo: async () => member, jmapSession: async () => sender };
+  assert.equal(await confirmMailbox(config, deps, 't', 's'), 'ada@lefthanddev.com');
+  const listed = loadConfig({ ...env, MAIL_SENDING_ACCOUNTS: 'zed@lefthanddev.com' });
+  await assert.rejects(confirmMailbox(listed, deps, 't', 's'), /provisioned/);
+  const both = loadConfig({ ...env, MAIL_SENDING_ACCOUNTS: 'zed@lefthanddev.com, ada@lefthanddev.com' });
+  assert.equal(await confirmMailbox(both, deps, 't', 's'), 'ada@lefthanddev.com');
+});
+
+test('framing is denied unless exactly the configured parent may frame', () => {
+  const closed = securityHeaders(config, 'n');
+  assert.match(closed['Content-Security-Policy'], /frame-ancestors 'none';/);
+  assert.equal(closed['X-Frame-Options'], 'DENY');
+  const drive = loadConfig({ ...env, MAIL_FRAME_ANCESTORS: 'https://drive.example.test' });
+  const open = securityHeaders(drive, 'n');
+  assert.match(open['Content-Security-Policy'], /frame-ancestors https:\/\/drive\.example\.test;/);
+  assert.doesNotMatch(open['Content-Security-Policy'], /frame-ancestors[^;]*(\*|'self'|http:)/);
+  assert.equal(open['X-Frame-Options'], undefined);
+  assert.match(open['Content-Security-Policy'], /script-src 'nonce-n' 'strict-dynamic' 'wasm-unsafe-eval';/);
+  assert.match(open['Content-Security-Policy'], /connect-src 'self' https:\/\/jmap\.example\.test;/);
+});
+
+test('app password names and ids are checked', () => {
+  assert.equal(cleanDescription('  My   phone '), 'My phone');
+  assert.equal(cleanDescription(''), null);
+  assert.equal(cleanDescription('x'.repeat(65)), null);
+  assert.equal(cleanDescription('<script>'), null);
+  assert.equal(cleanDescription(42), null);
+  assert.equal(cleanCredentialId('b'), 'b');
+  assert.equal(cleanCredentialId('../x'), null);
+  assert.equal(cleanCredentialId(['b']), null);
+});

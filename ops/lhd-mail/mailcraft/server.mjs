@@ -4,44 +4,32 @@ import { readdir, readFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import * as oidc from 'openid-client';
+import {
+  MAX_APP_PASSWORDS, cleanCredentialId, cleanDescription, confirmMailbox, escapeHtml, loadConfig, securityHeaders,
+} from './lib.mjs';
 
-const development = process.env.PILOT_DEVELOPMENT === '1';
-const site = endpoint(process.env.PILOT_ORIGIN ?? 'https://pilot-mail.lefthanddev.com');
-const issuer = endpoint(process.env.PILOT_ISSUER ?? 'https://login.lefthanddev.com/auth/v1/');
-const jmap = endpoint(process.env.PILOT_JMAP_SESSION ?? 'https://pilot-jmap.lefthanddev.com/jmap/session');
-const clientId = 'lhd-mail-pilot';
-const group = 'lhd-mail-pilot-enabled';
-const sendingAccounts = new Set((process.env.PILOT_SENDING_ACCOUNTS ?? '').split(',').map(email => email.trim()).filter(Boolean));
-const secret = process.env.PILOT_OIDC_SECRET;
+const settings = loadConfig(process.env);
+const { development, site, issuer, jmap, clientId, secret, title } = settings;
 const sessionCookie = development ? 'mailcraft_session' : '__Host-mailcraft_session';
 const loginCookie = development ? 'mailcraft_login' : '__Host-mailcraft_login';
 const callback = new URL('/auth/callback', site);
 const sessionLifetime = 8 * 60 * 60;
 const loginLifetime = 10 * 60;
-const maxSessions = 100;
-const maxLogins = 200;
+const maxSessions = Number(process.env.MAIL_MAX_SESSIONS ?? 500);
+const maxLogins = 1000;
 const sessions = new Map();
 const logins = new Map();
 let discovery;
 
-function endpoint(value) {
-  const url = new URL(value);
-  if (url.username || url.password || url.search || url.hash ||
-      (url.protocol !== 'https:' && !(development && url.protocol === 'http:'))) {
-    throw new Error('Pilot endpoints require HTTPS, with HTTP allowed in development.');
-  }
-  return url;
-}
-
 function configuration() {
-  if (!secret) throw new Error('Pilot OIDC is not configured.');
+  if (!secret) throw new Error('Mail OIDC is not configured.');
   discovery ??= oidc.discovery(issuer, clientId, { client_secret: secret },
     oidc.ClientSecretPost(secret), {
       execute: development ? [oidc.allowInsecureRequests] : [],
     }).then(config => {
       const metadata = config.serverMetadata();
       for (const field of ['authorization_endpoint', 'token_endpoint', 'userinfo_endpoint', 'jwks_uri', 'revocation_endpoint']) {
-        if (endpoint(metadata[field]).origin !== issuer.origin) throw new Error('Unexpected OIDC endpoint.');
+        if (new URL(metadata[field]).origin !== issuer.origin) throw new Error('Unexpected OIDC endpoint.');
       }
       oidc.enableNonRepudiationChecks(config);
       config.timeout = 8;
@@ -51,6 +39,23 @@ function configuration() {
       throw error;
     });
   return discovery;
+}
+
+async function jmapSession(token) {
+  const response = await fetch(jmap, {
+    headers: { Authorization: 'Bearer ' + token, Accept: 'application/json' },
+    redirect: 'error',
+    signal: AbortSignal.timeout(8000),
+  });
+  if (!response.ok) throw new Error('Mailbox unavailable.');
+  return response.json();
+}
+
+async function mailboxFor(config, token, subject) {
+  return confirmMailbox(settings, {
+    userInfo: (accessToken, sub) => oidc.fetchUserInfo(config, accessToken, sub),
+    jmapSession,
+  }, token, subject);
 }
 
 function id() {
@@ -84,64 +89,103 @@ function send(res, status, content, type = 'text/plain; charset=utf-8') {
   res.end(content);
 }
 
+function json(res, status, value) {
+  send(res, status, JSON.stringify(value), 'application/json');
+}
+
 function redirect(res, url) {
   res.writeHead(303, { Location: url.toString() });
   res.end();
 }
 
-function html(res, nonce, status, markup, formOrigins = "'self'") {
-  res.setHeader('Content-Security-Policy',
-    `default-src 'none'; script-src 'nonce-${nonce}' 'strict-dynamic' 'wasm-unsafe-eval'; ` +
-    `style-src 'unsafe-inline'; connect-src 'self' ${jmap.origin}; img-src 'self' data: blob:; ` +
-    `font-src 'self'; form-action ${formOrigins}; frame-ancestors 'none'; base-uri 'none'`);
+function html(res, nonce, status, markup, formOrigins) {
+  for (const [name, value] of Object.entries(securityHeaders(settings, nonce, formOrigins))) res.setHeader(name, value);
   send(res, status, markup, 'text/html; charset=utf-8');
 }
 
+const baseStyle = `html { color-scheme: light dark; font: 16px system-ui, sans-serif }
+body { margin: 0; padding: clamp(2rem, 9vw, 7rem) 1.25rem }
+main { max-width: 32rem; margin: auto }
+h1 { font-size: 2.25rem; margin: 0 0 1rem }
+p, li { line-height: 1.55 }
+button { border: 0; border-radius: .5rem; padding: .7rem 1rem; color: white; background: #2354af; font: inherit; cursor: pointer }
+button.quiet { background: transparent; color: inherit; border: 1px solid currentColor; padding: .35rem .7rem }
+input { font: inherit; padding: .55rem .6rem; border-radius: .4rem; border: 1px solid #8a94a6; width: 100%; box-sizing: border-box }
+code, .secret { font: 15px ui-monospace, monospace; word-break: break-all }
+.secret { display: block; padding: .75rem; border: 1px dashed #8a94a6; border-radius: .4rem; margin: .5rem 0 }
+table { width: 100%; border-collapse: collapse } td { padding: .45rem 0; border-bottom: 1px solid #8a94a655 }
+nav { display: flex; gap: 1rem; align-items: center; margin-bottom: 1.5rem } nav a { color: inherit }`;
+
+// When the page sits inside the Drive's frame, Rauthy's pages cannot load there, so sign-in
+// runs in a popup and the frame reloads once the popup reports back.
+const landingScript = `
+const form = document.querySelector('#sign-in');
+const framed = window.top !== window;
+function signedIn() { location.replace('/?empty'); }
+const tabs = typeof BroadcastChannel === 'function' ? new BroadcastChannel('lhd-mail-signin') : null;
+tabs?.addEventListener('message', event => { if (event.data === 'signed-in') signedIn(); });
+addEventListener('message', event => {
+  if (event.origin === location.origin && event.data === 'lhd-mail:signed-in') signedIn();
+});
+if (form && framed) {
+  form.querySelector('[name=popup]').value = '1';
+  form.addEventListener('submit', event => {
+    const popup = window.open('', 'lhd-mail-signin', 'popup,width=520,height=720');
+    if (!popup) {
+      event.preventDefault();
+      document.querySelector('#blocked').hidden = false;
+      return;
+    }
+    form.target = 'lhd-mail-signin';
+  });
+}`;
+
 function landing(res, status, error = '') {
+  const nonce = id();
   // A navigation form inherits the referrer policy when the browser sets Origin.
   res.setHeader('Referrer-Policy', 'strict-origin');
-  html(res, id(), status, `<!DOCTYPE html><html lang="en"><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1"><title>LHD Mail</title>
-<style>
-html { color-scheme: light dark; font: 16px system-ui, sans-serif }
-body { margin: 0; padding: clamp(2rem, 9vw, 7rem) 1.25rem }
-main { max-width: 30rem; margin: auto }
-h1 { font-size: 2.5rem; margin: 0 0 1rem }
-p { line-height: 1.55 }
-button { border: 0; border-radius: .5rem; padding: .75rem 1rem; color: white; background: #2354af; font: inherit; cursor: pointer }
-</style>
-<main><h1>LHD Mail</h1><p>Sign in to your pilot inbox with your LeftHandDev account.</p>
-${error ? '<p role="alert">' + error + '</p>' : ''}
-${secret ? '<form method="post" action="/auth/sign-in"><button>Sign in with LeftHandDev</button></form>' : '<p>Pilot sign-in is being set up.</p>'}
-</main></html>`, `'self' ${issuer.origin}`);
+  html(res, nonce, status, `<!DOCTYPE html><html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>${escapeHtml(title)}</title>
+<style>${baseStyle}</style>
+<main><h1>${escapeHtml(title)}</h1><p>Sign in to your mailbox with your LeftHandDev account.</p>
+${error ? '<p role="alert">' + escapeHtml(error) + '</p>' : ''}
+${secret ? `<form id="sign-in" method="post" action="/auth/sign-in"><input type="hidden" name="popup" value="0"><button>Sign in with LeftHandDev</button></form>
+<p id="blocked" role="alert" hidden>Your browser blocked the sign-in window. <a href="${escapeHtml(site.origin)}/" target="_blank" rel="noopener">Open mail in a new tab</a>.</p>` : '<p>Mail sign-in is being set up.</p>'}
+</main><script nonce="${nonce}">${landingScript}</script></html>`, `'self' ${issuer.origin}`);
 }
 
-async function confirmMailbox(config, token, subject) {
-  const profile = await oidc.fetchUserInfo(config, token, subject);
-  if (profile.email_verified !== true ||
-      !/^[a-z0-9]+(?:[.-][a-z0-9]+)*@lefthanddev\.com$/.test(profile.email ?? '') ||
-      !Array.isArray(profile.groups) || !profile.groups.includes(group)) {
-    throw new Error('Pilot membership is required.');
+function popupDone(res) {
+  const nonce = id();
+  html(res, nonce, 200, `<!DOCTYPE html><html lang="en"><meta charset="utf-8"><title>${escapeHtml(title)}</title>
+<style>${baseStyle}</style><main><p>You are signed in. You can close this window.</p><p><a href="/?empty">Open mail here instead</a></p></main>
+<script nonce="${nonce}">
+try { new BroadcastChannel('lhd-mail-signin').postMessage('signed-in'); } catch {}
+try { window.opener?.postMessage('lhd-mail:signed-in', location.origin); } catch {}
+setTimeout(() => window.close(), 300);
+</script></html>`);
+}
+
+async function readForm(req, limit = 2048) {
+  let body = '';
+  for await (const chunk of req) {
+    body += chunk;
+    if (body.length > limit) throw new Error('Request too large.');
   }
-  const response = await fetch(jmap, {
-    headers: { Authorization: 'Bearer ' + token, Accept: 'application/json' },
-    redirect: 'error',
-    signal: AbortSignal.timeout(8000),
-  });
-  if (!response.ok) throw new Error('Pilot mailbox unavailable.');
-  const mailbox = await response.json();
-  const mailId = mailbox.primaryAccounts?.['urn:ietf:params:jmap:mail'];
-  const account = mailbox.accounts?.[mailId];
-  if (mailbox.username !== profile.email || !account?.isPersonal || account.isReadOnly ||
-      (account.accountCapabilities?.['urn:ietf:params:jmap:submission'] && !sendingAccounts.has(profile.email))) {
-    throw new Error('A provisioned pilot mailbox with approved capabilities is required.');
+  return new URLSearchParams(body);
+}
+
+async function readJson(req, limit = 4096) {
+  let body = '';
+  for await (const chunk of req) {
+    body += chunk;
+    if (body.length > limit) throw new Error('Request too large.');
   }
-  return profile.email;
+  return JSON.parse(body || '{}');
 }
 
 function saveToken(session, tokens) {
   if (!tokens.access_token || !(tokens.expires_in > 0) || !tokens.refresh_token) {
-    throw new Error('The pilot requires expiring access tokens and refresh tokens.');
+    throw new Error('Mail requires expiring access tokens and refresh tokens.');
   }
   session.access = tokens.access_token;
   session.refresh = tokens.refresh_token;
@@ -151,9 +195,17 @@ function saveToken(session, tokens) {
 async function refresh(session) {
   const config = await configuration();
   const tokens = await oidc.refreshTokenGrant(config, session.refresh);
-  const email = await confirmMailbox(config, tokens.access_token, session.subject);
+  const email = await mailboxFor(config, tokens.access_token, session.subject);
   if (email !== session.email) throw new Error('The mailbox address changed.');
   saveToken(session, tokens);
+}
+
+async function accessToken(session) {
+  if (session.refreshAt <= Date.now()) {
+    session.refreshing ??= refresh(session).finally(() => { session.refreshing = undefined; });
+    await session.refreshing;
+  }
+  return session.access;
 }
 
 async function signOut(session) {
@@ -167,7 +219,109 @@ async function signOut(session) {
   }
 }
 
-const directory = process.env.PILOT_DIST ?? new URL('./dist/', import.meta.url).pathname;
+// App passwords for desktop and phone mail apps, managed with the person's own token.
+async function stalwartCall(token, method, args) {
+  const mailbox = await jmapSession(token);
+  const api = new URL(mailbox.apiUrl);
+  if (api.origin !== jmap.origin) throw new Error('Unexpected JMAP API address.');
+  const response = await fetch(api, {
+    method: 'POST',
+    headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json', Accept: 'application/json' },
+    body: JSON.stringify({ using: ['urn:ietf:params:jmap:core', 'urn:stalwart:jmap'], methodCalls: [[method, args, 'a']] }),
+    redirect: 'error',
+    signal: AbortSignal.timeout(8000),
+  });
+  if (!response.ok) throw new Error('Mail server refused the request.');
+  const [name, result] = (await response.json()).methodResponses?.[0] ?? [];
+  if (name !== method) throw new Error('Mail server refused the request.');
+  return result;
+}
+
+async function listAppPasswords(token) {
+  const result = await stalwartCall(token, 'x:AppPassword/get', {});
+  return (result.list ?? []).map(item => ({
+    id: String(item.id), description: String(item.description ?? ''),
+    createdAt: item.createdAt ?? null, expiresAt: item.expiresAt ?? null,
+  }));
+}
+
+const appsScript = `
+const binding = document.querySelector('main').dataset.binding;
+const list = document.querySelector('#list');
+const shown = document.querySelector('#shown');
+async function call(action, body = {}) {
+  const response = await fetch('/api/app-passwords', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-MailCraft-Session': binding },
+    body: JSON.stringify({ action, ...body }),
+  });
+  if (response.status === 401) { location.replace('/'); throw new Error('signed out'); }
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || 'Something went wrong.');
+  return data;
+}
+function say(text) { document.querySelector('#status').textContent = text; }
+async function refreshList() {
+  const { items } = await call('list');
+  list.replaceChildren();
+  for (const item of items) {
+    const row = document.createElement('tr');
+    const name = document.createElement('td');
+    name.textContent = item.description || '(no name)';
+    const when = document.createElement('td');
+    when.textContent = item.createdAt ? new Date(item.createdAt).toLocaleDateString() : '';
+    const cell = document.createElement('td');
+    const revoke = document.createElement('button');
+    revoke.className = 'quiet'; revoke.textContent = 'Revoke';
+    revoke.addEventListener('click', async () => {
+      if (!confirm('Revoke "' + name.textContent + '"? Mail apps using it stop working.')) return;
+      try { await call('revoke', { id: item.id }); say('Revoked.'); await refreshList(); } catch (e) { say(e.message); }
+    });
+    cell.append(revoke);
+    row.append(name, when, cell);
+    list.append(row);
+  }
+  document.querySelector('#none').hidden = items.length > 0;
+}
+document.querySelector('#create').addEventListener('submit', async event => {
+  event.preventDefault();
+  const field = event.target.querySelector('input');
+  try {
+    const { secret } = await call('create', { description: field.value });
+    field.value = '';
+    shown.querySelector('.secret').textContent = secret;
+    shown.hidden = false;
+    say('');
+    await refreshList();
+  } catch (e) { say(e.message); }
+});
+document.querySelector('#hide').addEventListener('click', () => { shown.hidden = true; shown.querySelector('.secret').textContent = ''; });
+refreshList().catch(e => say(e.message));`;
+
+function appsPage(res, session) {
+  const nonce = id();
+  const host = new URL(jmap).hostname;
+  html(res, nonce, 200, `<!DOCTYPE html><html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1"><title>Mail apps · ${escapeHtml(title)}</title>
+<style>${baseStyle}</style>
+<main data-binding="${escapeHtml(session.binding)}">
+<nav><a href="/?empty">Mail</a><strong>Mail apps</strong></nav>
+<h1>Mail apps</h1>
+<p>Phone and desktop mail apps (Apple Mail, Outlook, Thunderbird) cannot use your LeftHandDev sign-in. Make an app password for each one instead. Your LeftHandDev password does not work there.</p>
+<form id="create"><label>Name this app password (for example, "Phone")<input maxlength="64" required></label><p><button>Make an app password</button></p></form>
+<section id="shown" hidden><p><strong>Copy this now.</strong> It is shown only once. Use it as the password in your mail app.</p><code class="secret"></code><button class="quiet" id="hide" type="button">Done</button></section>
+<p id="status" role="status"></p>
+<h2>Your app passwords</h2>
+<p id="none" hidden>None yet.</p>
+<table><tbody id="list"></tbody></table>
+<h2>Settings for your mail app</h2>
+<ul><li>Username: <code>${escapeHtml(session.email)}</code></li>
+<li>Incoming (IMAP): <code>${escapeHtml(host)}</code>, port 993, SSL/TLS</li>
+<li>Outgoing (SMTP): <code>${escapeHtml(host)}</code>, port 465, SSL/TLS</li></ul>
+</main><script nonce="${nonce}">${appsScript}</script></html>`);
+}
+
+const directory = process.env.MAIL_DIST ?? new URL('./dist/', import.meta.url).pathname;
 const upstreamHtml = await readFile(join(directory, 'index.html'), 'utf8');
 const assets = new Set(await readdir(directory));
 const assetTypes = {
@@ -182,27 +336,31 @@ const bridge = await readFile(new URL('./bridge.js', import.meta.url), 'utf8');
 function mailPage(res, session) {
   const nonce = id();
   const account = JSON.stringify({
-    email: session.email, session: jmap.href, bearer: true, name: 'LHD Mail',
+    email: session.email, session: jmap.href, bearer: true, name: title,
     binding: session.binding,
   }).replaceAll('<', '\\u003c');
-  const markup = upstreamHtml.replace('<title>MailCraft</title>', '<title>LHD Mail · MailCraft</title>')
+  const markup = upstreamHtml.replace('<title>MailCraft</title>', `<title>${escapeHtml(title)}</title>`)
     .replace('</head>', `<style>
-#lhd-mail-header { height: 42px; display: flex; align-items: center; justify-content: space-between; padding: 0 1rem; font: 14px system-ui, sans-serif }
+#lhd-mail-header { height: 42px; display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 0 1rem; font: 14px system-ui, sans-serif }
+#lhd-mail-header nav { display: flex; gap: 1rem; align-items: center } #lhd-mail-header a { color: inherit }
 #mailcraft_canvas, #mailcraft_loading { inset: 42px 0 0; height: calc(100% - 42px); }
 </style></head>`)
-    .replace('<body>', `<body><header id="lhd-mail-header"><strong>LHD Mail</strong>
-<form id="lhd-sign-out" method="post" action="/auth/sign-out"><button>Sign out</button></form></header>
+    .replace('<body>', `<body><header id="lhd-mail-header"><strong>${escapeHtml(title)}</strong>
+<nav><a href="/apps">Mail apps</a><form id="lhd-sign-out" method="post" action="/auth/sign-out"><button>Sign out</button></form></nav></header>
 <script>const hostedMailbox = ${account};\n${bridge}</script>`)
     .replaceAll('<script', `<script nonce="${nonce}"`);
   // The hosted account is installed before Trunk's module starts WASM.
   html(res, nonce, 200, markup);
 }
 
+function boundSession(req, session) {
+  return session && req.headers['x-mailcraft-session'] === session.binding;
+}
+
 const server = createServer(async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'no-referrer');
-  res.setHeader('X-Frame-Options', 'DENY');
   try {
     const url = new URL(site);
     const requestUrl = new URL(req.url, site);
@@ -213,15 +371,16 @@ const server = createServer(async (req, res) => {
     const sessionId = getCookie(req, sessionCookie);
     const session = live(sessions, sessionId);
     if (req.method === 'POST' && req.headers.origin !== site.origin) {
-      return send(res, 403, 'Use the LHD Mail page to continue.');
+      return send(res, 403, 'Use the mail page to continue.');
     }
 
     if (req.method === 'GET' && path === '/healthz') {
-      return send(res, 200, JSON.stringify({ configured: Boolean(secret) }), 'application/json');
+      return json(res, 200, { configured: Boolean(secret) });
     }
     if (req.method === 'POST' && path === '/auth/sign-in') {
+      const form = await readForm(req);
       if (session) return redirect(res, '/?empty');
-      if (!secret || logins.size >= maxLogins) return landing(res, 503, 'Pilot sign-in is temporarily unavailable.');
+      if (!secret || logins.size >= maxLogins) return landing(res, 503, 'Mail sign-in is temporarily unavailable.');
       const config = await configuration();
       const key = id();
       const verifier = oidc.randomPKCECodeVerifier();
@@ -229,7 +388,7 @@ const server = createServer(async (req, res) => {
       const nonce = oidc.randomNonce();
       const challenge = await oidc.calculatePKCECodeChallenge(verifier);
       logins.delete(getCookie(req, loginCookie));
-      logins.set(key, { verifier, state, nonce, expires: Date.now() + loginLifetime * 1000 });
+      logins.set(key, { verifier, state, nonce, popup: form.get('popup') === '1', expires: Date.now() + loginLifetime * 1000 });
       res.setHeader('Set-Cookie', cookie(loginCookie, key, loginLifetime));
       return redirect(res, oidc.buildAuthorizationUrl(config, {
         redirect_uri: callback.href, scope: 'openid email groups', state, nonce,
@@ -251,34 +410,60 @@ const server = createServer(async (req, res) => {
         });
         const claim = tokens.claims();
         if (!claim?.sub) throw new Error('Missing Rauthy subject.');
-        const email = await confirmMailbox(config, tokens.access_token, claim.sub);
+        const email = await mailboxFor(config, tokens.access_token, claim.sub);
         const newSession = { email, subject: claim.sub, binding: id(), expires: Date.now() + sessionLifetime * 1000 };
         saveToken(newSession, tokens);
         const newId = id();
         sessions.set(newId, newSession);
         res.setHeader('Set-Cookie', [cookie(loginCookie, '', 0), cookie(sessionCookie, newId, sessionLifetime)]);
-        return redirect(res, '/?empty');
+        return login.popup ? popupDone(res) : redirect(res, '/?empty');
       } catch (error) {
-        console.warn('Pilot sign-in denied', error.code ?? error.name);
-        return landing(res, 403, 'An activated pilot mailbox is required. If you already have one, try signing in again.');
+        console.warn('Mail sign-in denied', error.code ?? error.name);
+        return landing(res, 403, 'This LeftHandDev account has no mailbox. If you already have one, try signing in again.');
       }
     }
     if (req.method === 'POST' && path === '/auth/token') {
-      if (!session || req.headers['x-mailcraft-session'] !== session.binding) {
-        return send(res, 401, 'Sign in again.');
-      }
+      if (!boundSession(req, session)) return send(res, 401, 'Sign in again.');
       try {
-        if (session.refreshAt <= Date.now()) {
-          session.refreshing ??= refresh(session).finally(() => { session.refreshing = undefined; });
-          await session.refreshing;
-        }
+        const token = await accessToken(session);
         if (live(sessions, sessionId) !== session) return send(res, 401, 'Sign in again.');
-        return send(res, 200, JSON.stringify({ accessToken: session.access }), 'application/json');
+        return json(res, 200, { accessToken: token });
       } catch {
         sessions.delete(sessionId);
         res.setHeader('Set-Cookie', cookie(sessionCookie, '', 0));
         return send(res, 401, 'Sign in again.');
       }
+    }
+    if (req.method === 'POST' && path === '/api/app-passwords') {
+      if (!boundSession(req, session)) return json(res, 401, { error: 'Sign in again.' });
+      let token;
+      try {
+        token = await accessToken(session);
+      } catch {
+        sessions.delete(sessionId);
+        return json(res, 401, { error: 'Sign in again.' });
+      }
+      const body = await readJson(req);
+      if (body.action === 'list') return json(res, 200, { items: await listAppPasswords(token) });
+      if (body.action === 'create') {
+        const description = cleanDescription(body.description);
+        if (!description) return json(res, 400, { error: 'Use 1 to 64 letters, numbers or spaces for the name.' });
+        if ((await listAppPasswords(token)).length >= MAX_APP_PASSWORDS) {
+          return json(res, 400, { error: `You already have ${MAX_APP_PASSWORDS} app passwords. Revoke one first.` });
+        }
+        const result = await stalwartCall(token, 'x:AppPassword/set', { create: { n: { description } } });
+        const created = result.created?.n;
+        if (!created?.secret) return json(res, 502, { error: 'The mail server did not make the app password.' });
+        return json(res, 200, { id: String(created.id), secret: created.secret });
+      }
+      if (body.action === 'revoke') {
+        const credential = cleanCredentialId(body.id);
+        if (!credential) return json(res, 400, { error: 'Unknown app password.' });
+        const result = await stalwartCall(token, 'x:AppPassword/set', { destroy: [credential] });
+        if (!(result.destroyed ?? []).map(String).includes(credential)) return json(res, 400, { error: 'Unknown app password.' });
+        return json(res, 200, { ok: true });
+      }
+      return json(res, 400, { error: 'Unknown action.' });
     }
     if (req.method === 'POST' && path === '/auth/sign-out') {
       if (req.headers['x-mailcraft-session'] !== undefined && req.headers['x-mailcraft-session'] !== session?.binding) {
@@ -289,6 +474,10 @@ const server = createServer(async (req, res) => {
       res.setHeader('Set-Cookie', [cookie(loginCookie, '', 0), cookie(sessionCookie, '', 0)]);
       void signOut(session);
       return redirect(res, '/');
+    }
+    if (req.method === 'GET' && path === '/apps') {
+      if (!session) return redirect(res, '/');
+      return appsPage(res, session);
     }
     if (req.method === 'GET' && path === '/') {
       if (!session) return landing(res, 200);
@@ -314,8 +503,9 @@ const server = createServer(async (req, res) => {
     }
     return send(res, 404, 'Not found.');
   } catch (error) {
-    console.warn('Pilot request failed', error.code ?? error.name);
-    return send(res, 503, 'LHD Mail is temporarily unavailable.');
+    console.warn('Mail request failed', error.code ?? error.name);
+    if (!res.headersSent) return send(res, 503, 'Mail is temporarily unavailable.');
+    res.destroy();
   }
 });
 server.listen(Number(process.env.PORT ?? 3000), process.env.BIND_ADDRESS ?? '0.0.0.0');

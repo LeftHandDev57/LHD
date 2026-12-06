@@ -2,7 +2,7 @@ FROM node:24-alpine@sha256:116b800c3754b440ee0aa3ed2f20f5bf3d99a554bfd9adeea09ea
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev --no-audit --no-fund
-COPY server.mjs bridge.js ./
+COPY server.mjs lib.mjs bridge.js ./
 COPY dist ./dist
 USER node
 CMD ["node", "server.mjs"]

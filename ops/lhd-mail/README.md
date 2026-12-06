@@ -1,4 +1,46 @@
-# LHD Mail pilot
+# LeftHandDev Mail
+
+LeftHandDev Mail is MailCraft signed in with a LeftHandDev account, running against the main mail server. It replaces the pilot described further down. The same server code runs both; `compose.mail.yaml` configures LeftHandDev Mail and `compose.webmail.yaml` configures the pilot.
+
+## How it works
+
+- The main mail server checks LeftHandDev access tokens itself through its OpenID Connect directory. It requires the mail client's audience and the `email` scope. Tokens issued to any other LeftHandDev app are refused.
+- Rauthy issues mail tokens only to members of the mail group. Its client restriction matches group names by **prefix**, so the server also checks the **exact** group.
+- Before the server makes any call to the mail server, it checks three things: the address is verified, it is on the mail domain, and the person is in the exact group. This order matters: the mail server creates a mailbox the first time it accepts a token for any of its local domains.
+- Refresh tokens stay in the server. The page receives short-lived access tokens for its own mailbox only, and the strict page policy (nonce scripts, no other origins) must not be loosened.
+- **Mail apps page.** Phone and desktop mail apps cannot use the LeftHandDev sign-in, so each person makes app passwords on the page at `/apps`. The page creates, lists and revokes them with the person's own token, and shows each new one only once.
+- **Inside the Drive.** The pages may be framed only by the origins listed in `MAIL_FRAME_ANCESTORS`. LeftHandDev sign-in pages cannot be framed, so a framed page signs in through a popup and reloads when the popup reports back. The Drive and mail hosts share a site, so the session cookie works in the frame.
+- Plain mailbox passwords stop working once the directory is on. App passwords, API keys and the recovery administrator keep working, and inbound mail is unaffected.
+
+## Settings
+
+All settings are environment variables. The client id, the group and the JMAP session URL go in the protected `.env` file next to `MAIL_OIDC_SECRET`. They are not committed here.
+
+| Variable | Meaning |
+|---|---|
+| `MAIL_ORIGIN` | Public origin of the mail pages |
+| `MAIL_ISSUER` | LeftHandDev issuer |
+| `MAIL_CLIENT_ID`, `MAIL_OIDC_SECRET` | Confidential OIDC client: authorization code with S256 PKCE, plus refresh tokens. Scopes are `openid email groups`. The password grant must stay off. |
+| `MAIL_GROUP` | Exact group that grants a mailbox |
+| `MAIL_DOMAIN` | The only domain whose addresses may sign in |
+| `MAIL_JMAP_SESSION` | JMAP session URL of the main mail server |
+| `MAIL_FRAME_ANCESTORS` | Space-separated origins allowed to frame the pages. When empty, framing is denied. |
+| `MAIL_SENDING_ACCOUNTS` | `*` lets every mailbox send. Otherwise, a comma-separated list of the addresses that may send. |
+
+## Mail server settings that go with it
+
+- Set the mail server's access-token cache window (`accessTokenExpiry`) to **5 minutes**. The server caches an accepted authorization header for that long, so the window bounds how long a token works after it expires or after someone leaves the group.
+- After turning the directory on, **restart** the mail server. A settings reload keeps password logins that were already cached.
+- Rolling back means clearing the directory and reloading; password logins work again at once.
+- Revoke a person's app passwords when their mail access ends.
+
+## Tests
+
+```sh
+cd mailcraft && npm test
+```
+
+# LHD Mail pilot (being retired)
 
 Offer activation after an invited user opts in and completes [LeftHandDev signup](https://lefthanddev.com/signup). Review the completed signup in D1, provision a pilot mailbox, and grant that existing Rauthy account access to LHD Mail. Open the pilot webmail with the same LeftHandDev login.
 

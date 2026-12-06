@@ -2,10 +2,15 @@ services:
   lhd-mail-pilot-webmail:
     build: ./mailcraft
     environment:
-      PILOT_ORIGIN: https://pilot-mail.lefthanddev.com
-      PILOT_JMAP_SESSION: https://pilot-jmap.lefthanddev.com/jmap/session
-      PILOT_SENDING_ACCOUNTS: ${PILOT_SENDING_ACCOUNTS:-}
-      PILOT_OIDC_SECRET: ${PILOT_OIDC_SECRET:-}
+      MAIL_TITLE: LHD Mail
+      MAIL_ORIGIN: https://pilot-mail.lefthanddev.com
+      MAIL_ISSUER: https://login.lefthanddev.com/auth/v1/
+      MAIL_JMAP_SESSION: https://pilot-jmap.lefthanddev.com/jmap/session
+      MAIL_CLIENT_ID: ${PILOT_CLIENT_ID:?set the pilot OIDC client id}
+      MAIL_GROUP: ${PILOT_GROUP:?set the pilot group}
+      MAIL_DOMAIN: lefthanddev.com
+      MAIL_SENDING_ACCOUNTS: ${PILOT_SENDING_ACCOUNTS:-none}
+      MAIL_OIDC_SECRET: ${PILOT_OIDC_SECRET:-}
     ports:
       - "127.0.0.1:${PILOT_WEBMAIL_PORT:-18743}:3000"
     networks:
