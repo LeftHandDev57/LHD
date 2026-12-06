@@ -15,8 +15,26 @@ The front page is static and has no build step. The account signup runs in a sep
 | `img/` | WebP screenshots for the project cards. |
 | `favicon*`, `apple-touch-icon.png` | Icons. There are light and dark SVG favicons. |
 | `robots.txt` | Allows everything. |
+| `apps.html`, `contact.html`, `site.css`, `site.js`, `apps.json` | The front-door pages (see below). |
 
 The contact form is not part of this repo. The page loads it from `contact.lefthanddev.com/embed.js`.
+
+## Front-door pages
+
+`/apps` and `/contact` are plain HTML files that share `site.css` and `site.js`. Cloudflare
+Pages serves `apps.html` at `/apps`.
+
+The list of apps lives in one place, `signup/apps.js`. It feeds the `/apps` cards,
+`lefthanddev.com/apps.json` (for the shared app switcher) and the app list on the account page
+at `login.lefthanddev.com/account`. After changing it, or the shared header and footer, run:
+
+```sh
+node signup/apps-sync.mjs
+```
+
+It rewrites only the text between `<!-- name:start -->` and `<!-- name:end -->` markers. The
+tests (`node --test signup/apps.test.mjs`) fail when a page is out of step or a link points
+nowhere.
 
 ## Run it locally
 

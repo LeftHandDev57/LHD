@@ -1,4 +1,26 @@
-import { page } from './views.js';
+import { APPS, STATUS_TEXT } from './apps.js';
+import { brandName, escapeHtml, page } from './views.js';
+
+const SITE = 'https://lefthanddev.com';
+export const MAIL_URL = APPS.find(app => app.id === 'mail').url;
+const usesLhd = app => app.signIn === 'lefthanddev' || app.signIn === 'both';
+const appItem = app => {
+  const note = app.status === 'live' ? (app.signIn === 'both' ? 'or its own password, for now' : '') : STATUS_TEXT[app.status];
+  return `<li><a href="${escapeHtml(usesLhd(app) ? app.signInUrl : app.url)}">${brandName(app.name)}</a>${note ? `<span>${escapeHtml(note)}</span>` : ''}</li>`;
+};
+
+// The person's apps, from the shared list in apps.js. Rendered on the server so the page needs
+// no extra request and no new path on the login host.
+export function appsSection(apps = APPS) {
+  const lhd = apps.filter(usesLhd);
+  const own = apps.filter(app => !usesLhd(app));
+  return `<h2>Your apps</h2>
+<p>Your LeftHandDev account signs you in to:</p>
+<ul class="apps" aria-label="Apps that use your LeftHandDev account">${lhd.map(appItem).join('')}</ul>
+${own.length ? `<p>These still use their own sign-in, for now:</p>
+<ul class="apps" aria-label="Apps with their own sign-in">${own.map(appItem).join('')}</ul>` : ''}
+<p><a href="${SITE}/apps">See every app</a></p>`;
+}
 
 // Branded account page: profile, password, passkeys and sign out. It runs on the login origin
 // and uses the session cookie the branded sign-in already established, so there is no token
@@ -49,6 +71,7 @@ async function load() {
   csrf = (await xsrf.json()).csrf_token;
   user = await profile.json();
   $('#email').textContent = user.email;
+  showMail(user.email);
   $('#given_name').value = user.given_name ?? '';
   $('#family_name').value = user.family_name ?? '';
   const policy = await call('GET', '/password_policy');
@@ -61,6 +84,15 @@ async function load() {
   await listPasskeys();
   $('#loading').hidden = true;
   $('#account').hidden = false;
+}
+
+// A @lefthanddev.com account address forwards to the recovery inbox, or is a mailbox for invited
+// accounts. Either way mail sent to it reaches the person, so the wording is true for both.
+function showMail(email) {
+  const branded = /@lefthanddev\\.com$/i.test(email);
+  $('#mail-branded').hidden = !branded;
+  $('#mail-personal').hidden = branded;
+  for (const node of document.querySelectorAll('.mail-address')) node.textContent = email;
 }
 
 async function listPasskeys() {
@@ -208,6 +240,13 @@ export function accountView() {
 <p id="loading" role="status">Loading your account…</p>
 <div id="account" hidden>
 <p>Signed in as <strong id="email"></strong>.</p>
+${appsSection()}
+<h2>Mail</h2>
+<div id="mail-branded" hidden>
+<p>Your LeftHandDev address is <strong class="mail-address"></strong>. Mail sent to it reaches you: it forwards to your recovery inbox, or arrives in your LeftHandDev mailbox if you have one.</p>
+<p><a href="${escapeHtml(MAIL_URL)}">Open LeftHandDev Mail</a> (invited accounts)</p>
+</div>
+<p id="mail-personal" hidden>You sign in with <strong class="mail-address"></strong>. Your account has no @lefthanddev.com address.</p>
 <h2>Name</h2>
 <form id="profile">
 <label for="given_name">First name</label>
@@ -247,7 +286,7 @@ export function accountView() {
 <button id="signout" type="button">Sign out of LeftHandDev</button>
 </div>
 <noscript>Enable JavaScript to manage your account.</noscript>
-<script src="/account/app.js" defer></script>`, 200, '<nav aria-label="Account"><a href="/">LeftHandDev home</a></nav>');
+<script src="/account/app.js" defer></script>`, 200, `<nav aria-label="Account"><a href="${SITE}/apps">Apps</a><a href="${SITE}/">LeftHandDev home</a></nav>`);
   const csp = result.headers.get('Content-Security-Policy');
   result.headers.set('Content-Security-Policy', csp + "; connect-src 'self'");
   return result;

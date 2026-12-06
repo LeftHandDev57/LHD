@@ -121,6 +121,8 @@
     .sheet-head nav a { white-space: nowrap; }
     /* Narrow phones: About is one scroll away, so the bar keeps its four other items on one line. */
     @media (max-width: 480px) { .sheet-head nav a.nav-about { display: none; } }
+    /* Apps joined the bar; on the narrowest phones Websites steps out (it is card 16 below). */
+    @media (max-width: 420px) { .sheet-head nav a.nav-websites { display: none; } }
     @media (max-width: 360px) { .sheet-head nav { gap: 0.5rem; font-size: 0.74rem; } }
     .sheet-head .logo { color: var(--ink); display: block; align-self: flex-end; margin-bottom: -0.1rem; }
     .sheet-head .logo svg { display: block; height: 1.9rem; width: auto; }
@@ -414,7 +416,7 @@
     @media (min-width: 760px) { footer { grid-template-columns: 1fr auto 1fr; } footer > :last-child { justify-self: end; } }
     footer a { color: var(--ink); font-weight: 600; text-decoration-color: var(--red); }
     footer .note { font-size: 1.5rem; }
-    footer .flinks { display: flex; gap: 1.5rem; }
+    footer .flinks { display: flex; flex-wrap: wrap; gap: 0.5rem 1.5rem; }
     footer a { text-underline-offset: 4px; }
 
     /* Pencil trail */
@@ -446,7 +448,8 @@
       <span class="field optional">Date: <b id="today">Today</b></span>
       <nav aria-label="Primary">
         <a href="#problems">Projects</a>
-        <a href="https://publish.lefthanddev.com/">Websites</a>
+        <a href="/apps">Apps</a>
+        <a class="nav-websites" href="https://publish.lefthanddev.com/">Websites</a>
         <a class="nav-about" href="#key">About</a>
         <a class="nav-contact" href="#contact">Contact</a>
         <button type="button" class="theme-toggle" id="theme-toggle" aria-label="Switch to dark mode"><span class="tt-ink" aria-hidden="true"></span><span class="tt-label">Dark</span></button>
@@ -462,6 +465,7 @@
           <div class="ctas">
             <a class="btn" href="/signup">Create account</a>
             <a class="textlink" id="account-link" href="/signup/sign-in?from=home">Sign in</a>
+            <a class="textlink" href="/apps">All apps</a>
             <a class="btn" id="admin-link" href="/signup/admin" hidden>Admin</a>
             <a class="textlink" href="/signup/forgot">Forgot password?</a>
             <a class="textlink" href="#problems">Browse the 24 projects <span aria-hidden="true">&darr;</span></a>
@@ -684,7 +688,7 @@
     <footer>
       <span>LeftHandDev &middot; <span id="year">2026</span></span>
       <span class="note" aria-hidden="true">show your work.</span>
-      <span class="flinks"><a href="#contact">Contact</a><a href="https://steven.lefthanddev.com/">Steven&#8217;s CV</a><a href="https://github.com/shuff57">GitHub</a></span>
+      <span class="flinks"><a href="/apps">Apps</a><a href="#contact">Contact</a><a href="https://steven.lefthanddev.com/">Steven&#8217;s CV</a><a href="https://github.com/shuff57">GitHub</a></span>
     </footer>
   </div>
 

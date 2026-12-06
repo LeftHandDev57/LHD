@@ -29,6 +29,10 @@ button.quiet{margin:0;background:none;color:var(--accent);box-shadow:none;paddin
 button.provider{display:flex;align-items:center;justify-content:center;gap:.65rem;width:100%;margin:0;background:var(--paper);color:var(--ink);border:1px solid var(--soft);box-shadow:none}
 button.provider:disabled{opacity:.6;cursor:default}
 button.provider svg{flex:none}
+ul.apps li{align-items:baseline}
+ul.apps li a{font-weight:700}
+ul.apps li span{color:var(--soft);font-size:.9rem;text-align:right}
+.sh{color:var(--accent)}
 [data-state=error]{color:#a4262c}
 @media(prefers-color-scheme:dark){[data-state=error]{color:#ff8a80}}
 `;
@@ -61,6 +65,13 @@ export function escapeHtml(value) {
   return String(value).replace(/[&<>"']/g, character => (
     { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[character]
   ));
+}
+
+// The first "SH" of a product name in the accent colour, as on the home page.
+export function brandName(name) {
+  const at = name.indexOf('SH');
+  if (at < 0) return escapeHtml(name);
+  return escapeHtml(name.slice(0, at)) + '<span class="sh">SH</span>' + escapeHtml(name.slice(at + 2));
 }
 
 export function rashioSignupAlternative(source, env = {}) {
