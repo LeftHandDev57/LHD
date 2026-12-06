@@ -165,7 +165,10 @@ async function authorize(extra) {
   const challenge = await within(30000, signal => fetch('/auth/v1/pow', {method: 'POST', credentials: 'same-origin', signal}));
   if (!challenge.ok) throw failed;
   const pow = await solve(await challenge.text());
-  return json('/auth/v1/oidc/authorize', {...base, pow, ...extra});
+  // Rauthy refuses an empty value (an app that uses PKCE without a nonce), so leave it out.
+  const body = {...base, pow, ...extra};
+  for (const name of Object.keys(body)) if (body[name] === '') delete body[name];
+  return json('/auth/v1/oidc/authorize', body);
 }
 
 // Sign in with Google follows Rauthy's own steps: a one-time code that proves the visit is not a

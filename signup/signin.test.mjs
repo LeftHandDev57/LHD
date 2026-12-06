@@ -140,7 +140,7 @@ const googleUrl = 'https://accounts.google.com/o/oauth2/v2/auth?client_id=x&stat
 
 // promptHangs: the passkey prompt never answers. fastTimers: the page's give-up timers fire after 30 ms
 // instead of a minute, so a step that never answers can be tested.
-async function signInPage({ routes, email = '', password = '', action = 'submit', passkeyFails = false, promptHangs = false, fastTimers = false, google = false }) {
+async function signInPage({ routes, email = '', password = '', action = 'submit', passkeyFails = false, promptHangs = false, fastTimers = false, google = false, appQuery = undefined }) {
   const calls = [];
   const stored = {};
   const localStorage = { setItem: (name, value) => { stored[name] = value; } };
@@ -156,7 +156,7 @@ async function signInPage({ routes, email = '', password = '', action = 'submit'
     querySelector: () => submit });
   const googleButton = google ? element({ disabled: true, dataset: { provider: googleId } }) : undefined;
   const document = { querySelector: selector => ({ '#signin': form, '#signin-status': status, '#passkey': passkey, '#google': googleButton })[selector] };
-  const href = 'https://login.example/auth/v1/oidc/authorize?client_id=rashio&redirect_uri=https%3A%2F%2Frashio.app%2Fcb&state=s&nonce=n&code_challenge=x&code_challenge_method=S256&scope=openid+email';
+  const href = 'https://login.example/auth/v1/oidc/authorize?' + (appQuery ?? 'client_id=rashio&redirect_uri=https%3A%2F%2Frashio.app%2Fcb&state=s&nonce=n&code_challenge=x&code_challenge_method=S256&scope=openid+email');
   const url = new URL(href);
   const location = { pathname: url.pathname, search: url.search, href };
   const window = { location: { href, origin: url.origin, assign: target => assigned.push(target) },
@@ -212,6 +212,23 @@ test('an email with no password signs in with a passkey when the account has one
   assert.deepEqual(page.calls.find(call => call.path === startPath).body, { purpose: { Login: 'c1' } });
   assert.equal(page.prompts, 1);
   assert.deepEqual(page.assigned, [redirectTo]);
+});
+
+test('an app that sends no nonce (PKCE only) gets no empty nonce: Rauthy refuses an empty one', async () => {
+  const page = await signInPage({ email: 'me@lefthanddev.com', password: 'pw',
+    appQuery: 'client_id=pkce-app&redirect_uri=https%3A%2F%2Fapp.example%2Fcallback&response_type=code&scope=openid+profile+email&state=s&code_challenge=x&code_challenge_method=S256',
+    routes: { [authorizePath]: body => body.nonce === '' ? json({ error: 'BadRequest' }, 400) : new Response(null, { status: 202, headers: { Location: redirectTo } }) } });
+  const authorized = page.calls.find(call => call.path === authorizePath && call.body);
+  assert.ok(!('nonce' in authorized.body), 'no nonce key at all when the app sent none');
+  assert.equal(authorized.body.code_challenge, 'x');
+  assert.equal(authorized.body.state, 's');
+  assert.deepEqual(page.assigned, [redirectTo]);
+});
+
+test('an app that sends a nonce still has it passed on', async () => {
+  const page = await signInPage({ email: 'me@lefthanddev.com', password: 'pw',
+    routes: { [authorizePath]: () => new Response(null, { status: 202, headers: { Location: redirectTo } }) } });
+  assert.equal(page.calls.find(call => call.path === authorizePath && call.body).body.nonce, 'n');
 });
 
 test('Sign in with a passkey needs no email: it finds the passkey, then finishes with its token', async () => {
