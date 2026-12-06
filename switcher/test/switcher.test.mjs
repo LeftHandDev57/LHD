@@ -54,6 +54,8 @@ test("the launcher's shape (tagline, signInUrl, status, no look fields) works as
   assert.deepEqual(copy, { id: 'dad', name: 'D.A.D', url: 'https://dad.example/', description: 'Assessments.' });
   const [a] = S.cleanApps([copy]);
   assert.equal(a.group, 'apps');
+  const [m, c, x] = S.cleanApps([{ id: 'mail', name: 'Mail', url: 'https://m.example/' }, { id: 'cloud', name: 'Cloud', url: 'https://c.example/' }, { id: 'mail2', name: 'M2', url: 'https://m2.example/', group: 'apps' }]);
+  assert.deepEqual([m.group, c.group, x.group], ['workspace', 'workspace', 'apps']);
   assert.equal(a.mark, 'D');
   assert.match(a.color, /^#[0-9a-f]{6}$/);
 });

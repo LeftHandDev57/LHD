@@ -139,6 +139,8 @@
   var TERMS_URL = 'https://lefthanddev.com/terms';
   var GROUPS = [['workspace', 'Mail and files'], ['apps', 'Apps']];
   var AVATAR = ['#4e2a84', '#1d4f91', '#00646e', '#1f6f43', '#7a4b00', '#8a3b12', '#9b1c4a', '#3a4a5c'];
+  // Used only when an entry has no `group`: mail and files go first.
+  var WORKSPACE_IDS = { mail: true, cloud: true };
   var COLOR_RE = /^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/i;
 
   // ---- Pure helpers (also used by the tests) ----
@@ -176,7 +178,7 @@
         name: chars(a.name.trim()).slice(0, 40).join(''),
         short: typeof a.short === 'string' && a.short.trim() ? chars(a.short.trim()).slice(0, 16).join('') : '',
         url: url,
-        group: a.group === 'workspace' ? 'workspace' : 'apps',
+        group: a.group === 'workspace' || a.group === 'apps' ? a.group : (WORKSPACE_IDS[a.id] ? 'workspace' : 'apps'),
         mark: chars(mark).slice(0, a.mark ? 3 : 1).join(''),
         color: COLOR_RE.test(String(a.color)) ? a.color : colorFor(a.id),
         description: typeof a.description === 'string' ? a.description.slice(0, 140) : ''
