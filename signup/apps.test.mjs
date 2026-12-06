@@ -8,6 +8,7 @@ import { MAIL_URL, accountScript, accountView, appsSection } from './account.js'
 import worker from './index.js';
 
 const read = file => readFileSync(join(ROOT, file), 'utf8');
+const LEGAL = Object.keys(PAGES).filter(file => file.startsWith('privacy') || file.startsWith('terms'));
 
 test('the app list is plain, complete data', () => {
   assert.equal(APPS_VERSION, 1);
@@ -18,7 +19,7 @@ test('the app list is plain, complete data', () => {
   }
   for (const app of APPS) {
     assert.match(app.id, /^[a-z0-9]+$/);
-    const required = ['id', 'name', 'tagline', 'url', 'signInUrl', 'signIn', 'status', 'group', 'mark', 'color'];
+    const required = ['id', 'name', 'tagline', 'url', 'signInUrl', 'signIn', 'status', 'privacy', 'group', 'mark', 'color'];
     for (const key of required) assert.ok(Object.hasOwn(app, key), `${app.id} has ${key}`);
     for (const key of Object.keys(app)) assert.ok([...required, 'short'].includes(key), `${app.id}: unknown field ${key}`);
     assert.ok(['apps', 'workspace'].includes(app.group), app.id);
@@ -28,6 +29,7 @@ test('the app list is plain, complete data', () => {
     for (const url of [app.url, app.signInUrl]) assert.equal(new URL(url).protocol, 'https:', app.id);
     assert.ok(Object.hasOwn(SIGN_IN_TEXT, app.signIn), app.id);
     assert.ok(Object.hasOwn(STATUS_TEXT, app.status), app.id);
+    assert.match(app.privacy, /^\/privacy(\/[a-z0-9]+|#[a-z]+)$/);
     for (const text of [app.name, app.tagline]) assert.doesNotMatch(text, /[<>]/, 'no HTML in the data');
   }
   assert.ok(Object.isFrozen(APPS));
@@ -39,21 +41,23 @@ test('apps.json and every front-door page are in step with their sources', () =>
   const launcher = read('apps.html');
   for (const app of APPS) {
     assert.ok(launcher.includes(`id="app-${app.id}"`), app.id);
+    assert.ok(launcher.includes(`href="${app.privacy}"`), app.id);
   }
 });
 
 test('the launcher escapes what it is given and names each repeated link', () => {
-  const html = appCards([{ id: 'x', name: 'a<b>SH"', tagline: '<script>', url: 'https://x.test/?a=1&b=2', signInUrl: 'https://x.test/in', signIn: 'both', status: 'live', group: 'apps', mark: 'x', color: '#000000' }]);
+  const html = appCards([{ id: 'x', name: 'a<b>SH"', tagline: '<script>', url: 'https://x.test/?a=1&b=2', signInUrl: 'https://x.test/in', signIn: 'both', status: 'live', privacy: '/privacy#x', group: 'apps', mark: 'x', color: '#000000' }]);
   assert.doesNotMatch(html, /<script>|<b>/);
   assert.match(html, /a&lt;b&gt;<span class="sh">SH<\/span>&quot;/);
   assert.match(html, /href="https:\/\/x\.test\/\?a=1&amp;b=2"/);
   assert.match(html, /aria-label="Sign in with LeftHandDev to a&lt;b&gt;SH&quot;">Sign in with LeftHandDev</);
-  assert.match(html, /aria-label="Open a&lt;b&gt;SH&quot;">Open</);
+  assert.match(html, /aria-label="a&lt;b&gt;SH&quot; privacy">Privacy</);
   const own = appCards([{ ...APPS.find(app => app.signIn === 'own' && app.status === 'live') }]);
   assert.doesNotMatch(own, /Sign in with LeftHandDev</, 'an app on its own sign-in is not offered LeftHandDev');
 });
 
-test('every internal link on the front-door pages lands somewhere', () => {
+test('every app privacy link and every internal link on the front-door pages lands somewhere', () => {
+  const privacy = read('privacy.html');
   const workerPaths = new Set(['/signup', '/signup/forgot']);
   const exists = path => {
     if (workerPaths.has(path)) return true;
@@ -61,6 +65,11 @@ test('every internal link on the front-door pages lands somewhere', () => {
     const clean = path.replace(/^\//, '');
     return existsSync(join(ROOT, clean)) || existsSync(join(ROOT, clean + '.html'));
   };
+  for (const app of APPS) {
+    const [path, hash] = app.privacy.split('#');
+    assert.ok(exists(path), app.privacy);
+    if (hash) assert.ok(privacy.includes(`id="${hash}"`), app.privacy);
+  }
   for (const file of Object.keys(PAGES)) {
     const html = read(file);
     for (const [, href] of html.matchAll(/href="(\/[^"#]*)(#[^"]*)?"/g)) assert.ok(exists(href), `${file} links to ${href}`);
@@ -72,14 +81,22 @@ test('every internal link on the front-door pages lands somewhere', () => {
   }
 });
 
-// The privacy and terms drafts wait for the owner's review on branch lhd-legal-pages. Until they
-// ship, nothing that goes live may link to them (Pages would answer with the home page).
-test('nothing that goes live links to the held privacy and terms pages', async () => {
-  const held = /(?:href="|lefthanddev\.com)\/(?:privacy|terms)\b|"privacy"\s*:/;
-  for (const file of [...Object.keys(PAGES), 'index.html', 'apps.json']) assert.doesNotMatch(read(file), held, file);
-  for (const file of ['privacy.html', 'terms.html', 'privacy']) assert.ok(!existsSync(join(ROOT, file)), `${file} is held`);
-  assert.doesNotMatch(await accountView().text(), held, 'account page');
-  assert.doesNotMatch(accountScript, held, 'account script');
+test('privacy and terms are published, and the footers, app cards, home page and account page link to them', async () => {
+  assert.ok(LEGAL.length >= 7);
+  for (const file of LEGAL) {
+    const html = read(file);
+    assert.doesNotMatch(html, /DRAFT|noindex|class="owner|\[date|For the owner|Proposed, owner/, `${file} still reads as a draft`);
+    assert.match(html, /<footer>[\s\S]*href="\/privacy"[\s\S]*href="\/terms"/, `${file} footer`);
+  }
+  for (const file of ['privacy.html', 'terms.html', 'privacy/inishial.html']) assert.match(read(file), /Last updated: [A-Z][a-z]+ \d{1,2}, \d{4}/, file);
+  for (const file of ['apps.html', 'contact.html']) assert.match(read(file), /<footer>[\s\S]*href="\/privacy"[\s\S]*href="\/terms"/, file);
+  assert.match(read('index.html'), /class="flinks">[\s\S]*href="\/privacy"[\s\S]*href="\/terms"/, 'home footer');
+  for (const app of APPS) assert.ok(read('apps.html').includes(`href="${app.privacy}"`), `${app.id} card links its privacy notes`);
+  const account = await accountView().text();
+  assert.match(account, /href="https:\/\/lefthanddev\.com\/privacy"/);
+  assert.match(account, /href="https:\/\/lefthanddev\.com\/terms"/);
+  assert.match(read('privacy.html'), /13 and older/, 'the age rule matches the signup check');
+  assert.match(read('terms.html'), /13 or older/);
 });
 
 test('the public pages name no server internals', () => {

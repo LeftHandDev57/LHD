@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <!-- head:start -->
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <script>
+    (function () {
+      var t = null;
+      try { t = localStorage.getItem('lhd-theme'); } catch (e) {}
+      if (t !== 'light' && t !== 'dark') t = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+      document.documentElement.setAttribute('data-theme', t);
+    })();
+  </script>
+  <link rel="icon" href="/favicon.ico" sizes="any">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" media="(prefers-color-scheme: light)">
+  <link rel="icon" href="/favicon-dark.svg" type="image/svg+xml" media="(prefers-color-scheme: dark)">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
+  <link rel="preload" href="/fonts/bricolage-latin.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/site.css">
+  <script src="/site.js" defer></script>
+  <!-- head:end -->
+  <title>Privacy | Left Hand Dev</title>
+  <meta name="description" content="What LeftHandDev collects for your account, signup, mail and LeftHandCloud, and what each app does with your data.">
+</head>
+<body>
+  <!-- header:start -->
+  <a class="skip" href="#main">Skip to the content</a>
+  <div class="page">
+    <header class="sheet-head">
+      <a class="logo" href="/" aria-label="LeftHandDev home"><svg viewBox="2.6 1.8 66.4 27.4" aria-hidden="true"><path fill="currentColor" stroke="currentColor" stroke-width="0.64" stroke-linejoin="round" d="M 6.009426,26.82506 C 5.665824,26.48146 4.555253,23.05908 4.189145,21.21562 3.652771,18.51482 3.450912,14.87497 3.777121,13.78618 c 0.20821,-0.69494 1.050815,-1.46617 1.743921,-1.5962 0.289676,-0.0543 0.764099,-0.0354 1.054272,0.042 0.508955,0.13584 0.537336,0.1243 0.803614,-0.32701 0.452125,-0.7663 1.05224,-1.0586 2.012464,-0.98024 0.813135,0.0664 0.820227,0.0636 1.397285,-0.53767 0.654995,-0.68251 1.355332,-0.89949 2.132978,-0.66082 l 0.473088,0.14519 V 7.22518 c 0,-2.97065 0.06868,-3.27868 0.892284,-4.00181 1.025392,-0.9003 2.662529,-0.54976 3.338848,0.71491 0.306999,0.57407 0.310446,0.65012 0.350927,7.74085 0.03527,6.17802 0.06898,7.16109 0.245608,7.16109 0.1126,0 1.131688,-0.1312 2.26464,-0.29155 1.132951,-0.16035 2.355931,-0.26416 2.717731,-0.23067 1.648008,0.15252 2.655521,1.98152 1.942523,3.52638 -0.384265,0.83259 -0.727066,1.079 -3.093,2.22333 -1.189201,0.57518 -2.816384,1.48919 -3.615961,2.03113 l -1.453777,0.98536 h -5.357988 c -5.031827,0 -5.373766,-0.0158 -5.617152,-0.25916 z m 12.067289,-2.07232 c 0.767921,-0.51381 2.348266,-1.38943 3.51188,-1.94582 2.167756,-1.03652 2.565245,-1.3512 2.565245,-2.03085 0,-0.47741 -0.6279,-1.23643 -1.025453,-1.2396 -0.166082,-0.001 -1.570101,0.16784 -3.120041,0.37592 -2.343791,0.31465 -2.85527,0.34745 -3.039096,0.19489 -0.196574,-0.16314 -0.221022,-1.02183 -0.221022,-7.76268 0,-7.45615 -0.0047,-7.58523 -0.289599,-7.94742 -0.400501,-0.50915 -1.116229,-0.50915 -1.51673,0 C 14.661489,4.75366 14.6523,4.92002 14.6523,9.63999 v 4.87465 l -0.348754,0.15891 c -0.288166,0.13129 -0.397401,0.11487 -0.628778,-0.0945 -0.24368,-0.22053 -0.280025,-0.42995 -0.280025,-1.61357 0,-1.09214 -0.04818,-1.41709 -0.244525,-1.64912 -0.399461,-0.47209 -0.911569,-0.51445 -1.377621,-0.11396 l -0.403917,0.3471 -0.0464,1.9332 c -0.02552,1.06327 -0.111816,2.01203 -0.19177,2.10837 -0.200322,0.24137 -0.529504,0.21923 -0.833725,-0.0561 -0.212825,-0.1926 -0.255528,-0.44946 -0.255528,-1.53701 0,-1.11946 -0.03987,-1.34564 -0.279457,-1.58522 -0.38996,-0.38996 -0.899391,-0.35374 -1.247415,0.0887 -0.256933,0.32664 -0.289598,0.5599 -0.289598,2.06799 0,1.71554 -0.08495,2.03516 -0.540926,2.03516 -0.113067,0 -0.320564,-0.10406 -0.461104,-0.23125 C 7.016959,16.1871 6.96723,15.93074 6.96723,15.05606 c 0,-1.00683 -0.02685,-1.10715 -0.368165,-1.37563 -0.488387,-0.38416 -0.96565,-0.36577 -1.384793,0.0534 -0.318069,0.31808 -0.342708,0.44235 -0.339365,1.71168 0.0076,2.88398 0.458916,5.72515 1.348491,8.48906 0.273109,0.84855 0.524469,1.58997 0.558579,1.64761 0.03411,0.0576 2.27523,0.10479 4.980268,0.10479 h 4.918251 z"/><path fill="currentColor" d="m 35.891344,10.04113 v 5.339268 H 34.215407 V 23.04818 H 28.1939 V 2.8034565 h 6.021507 V 10.04113 Z M 42.936211,2.8034565 V 10.121714 23.04818 H 36.914704 V 2.8034565 Z M 53.006663,8.6173257 V 23.04818 H 46.985156 V 2.8034565 h 7.845757 c 3.440861,0 6.135214,0.7811151 8.083058,2.3433453 2.313683,1.8687437 3.470524,4.4048957 3.470524,7.6084562 0,3.065135 -0.988753,5.566681 -2.96626,7.504637 -1.977507,1.937957 -4.523546,2.906935 -7.638119,2.906935 -0.365839,0 -0.964034,-0.01978 -1.794587,-0.05933 v -5.947351 h 0.964034 c 3.510075,0 5.265112,-1.468299 5.265112,-4.404896 0,-2.7586215 -1.725375,-4.1379323 -5.176124,-4.1379323 z"/></svg></a>
+      <span class="field">Name: <b><a href="/">Left Hand Dev</a></b></span>
+      <nav aria-label="Primary">
+        <a class="nav-home" href="/">Home</a>
+        <a href="/apps">Apps</a>
+        <a href="/contact">Contact</a>
+        <button type="button" class="theme-toggle" id="theme-toggle" aria-label="Switch to dark mode"><span class="tt-ink" aria-hidden="true"></span><span class="tt-label">Dark</span></button>
+      </nav>
+    </header>
+  <!-- header:end -->
+    <main id="main">
+      <section class="intro" aria-labelledby="privacy-title">
+        <h1 id="privacy-title">Privacy</h1>
+        <p class="lede">What LeftHandDev collects for your account, signup, mail and LeftHandCloud, and a short section for each app.</p>
+      </section>
+      <div class="doc">
+        <nav class="toc" aria-labelledby="toc-title">
+          <h2 id="toc-title">On this page</h2>
+          <ol>
+            <li><a href="#who">Who runs LeftHandDev</a></li>
+            <li><a href="#account">Your LeftHandDev account</a></li>
+            <li><a href="#signup">Signing up</a></li>
+            <li><a href="#apps-get">What an app receives</a></li>
+            <li><a href="#mail">Mail and @lefthanddev.com addresses</a></li>
+            <li><a href="#cloud">LeftHandCloud</a></li>
+            <li><a href="#site">This website and the contact form</a></li>
+            <li><a href="#services">Services we use</a></li>
+            <li><a href="#cookies">Cookies</a></li>
+            <li><a href="#keep">How long we keep things</a></li>
+            <li><a href="#students">Students and children</a></li>
+            <li><a href="#choices">Your choices</a></li>
+            <li><a href="#each-app">Each app</a></li>
+            <li><a href="#changes">Changes</a></li>
+          </ol>
+        </nav>
+        <article>
+          <p class="meta">Last updated: December 6, 2026</p>
+          <p>The short version: LeftHandDev collects what it needs to give you one account across its apps, to deliver your mail and keep your files, and to keep the service safe. It does not sell personal information, show ads, or use advertising trackers.</p>
+
+          <h2 id="who">Who runs LeftHandDev</h2>
+          <p>LeftHandDev is a small software shop run by Steven Huff, a math and computer science teacher, as an individual doing business as LeftHandDev.</p>
+          <p>Questions about this policy, or requests about your data, go through the <a href="/contact">contact form</a> or to support@lefthanddev.com. A postal address will be listed here.</p>
+
+          <h2 id="account">Your LeftHandDev account</h2>
+          <p>One account, at <code>login.lefthanddev.com</code>, signs you in to the apps that offer &#8220;Sign in with LeftHandDev&#8221;. It holds:</p>
+          <ul>
+            <li>your email address, and whether you have confirmed it;</li>
+            <li>your first and last name, if you add them on <a href="https://login.lefthanddev.com/account">your account page</a>;</li>
+            <li>your password, stored only as a one-way hash, never the password itself;</li>
+            <li>any passkeys you add (the public half and the name you give it; the private half never leaves your device or password manager);</li>
+            <li>if you sign in with Google: the link to your Google account and the email and name Google shares;</li>
+            <li>your sign-in sessions. The sign-in service uses your IP address to tie a session to your connection and to slow down repeated wrong passwords.</li>
+          </ul>
+
+          <h2 id="signup">Signing up</h2>
+          <p>When you create an account at <a href="/signup">lefthanddev.com/signup</a> we keep a signup record with:</p>
+          <ul>
+            <li>the email address you sign up with, or the @lefthanddev.com name you choose plus the recovery email it forwards to;</li>
+            <li>a one-way hash of the code we email you to confirm the address (never the code itself);</li>
+            <li>the app and page you started from, so we can send you back there;</li>
+            <li>when you asked, confirmed and finished, and the id of the account it created.</li>
+          </ul>
+          <p>Before we send the confirmation email, Cloudflare Turnstile checks that a person is filling in the form; Turnstile sees your IP address and browser signals. We also limit how many signups one IP address, and one email address, can start in a minute. A request you never confirm expires after 30 minutes.</p>
+          <p>We are adding automatic clean-up so that finished signup records are deleted 90 days after the account is created, and unconfirmed requests within a day. Until it ships, we delete them on request.</p>
+
+          <h2 id="apps-get">What an app receives when you sign in</h2>
+          <p>When you choose &#8220;Sign in with LeftHandDev&#8221; in an app, the app receives a random account id, your email address and whether it is confirmed, and, if the app asks for it, your name. A few apps also receive the groups your account belongs to, for example to know you run a shop. The app never sees your password or passkeys.</p>
+          <p>Each app then keeps its own records (your saved work, your classes, your orders). Those are described in <a href="#each-app">each app&#8217;s section</a>.</p>
+
+          <h2 id="mail">Mail and @lefthanddev.com addresses</h2>
+          <ul>
+            <li><strong>A @lefthanddev.com address</strong> chosen at signup forwards mail to the recovery email you gave. Mail passes through our mail server on the way.</li>
+            <li><strong>A LeftHandDev mailbox</strong> (invited accounts only, for now) stores your mail on our mail server. Incoming mail is also copied to your recovery address.</li>
+            <li><strong>LeftHandDev Mail</strong>, the webmail, shows your mail in the open browser tab and stores none of it in your browser. Its sign-in lasts 8 hours.</li>
+          </ul>
+          <p>Mail stays until you delete it. Mailbox backups are kept for 14 days and server logs for 30 days. Incoming mail is checked for spam and viruses automatically; no person reads it. The mail server is in a data center in the United States.</p>
+
+          <h2 id="cloud">LeftHandCloud</h2>
+          <p>LeftHandCloud (<code>drive.lefthanddev.com</code>, invited accounts only) stores the files and folders you upload, who you share them with, and your sign-in sessions. Files you open in OfficeCraft from LeftHandCloud are saved back to LeftHandCloud, not to OfficeCraft. LeftHandCloud still has its own sign-in; it will move to your LeftHandDev account.</p>
+          <p>LeftHandCloud runs on our own server in California. Deleted files stay in the trash for 30 days, and each person has 10 GB while LeftHandCloud is by invitation.</p>
+
+          <h2 id="site">This website and the contact form</h2>
+          <ul>
+            <li>lefthanddev.com counts visits with Cloudflare Web Analytics, which sets no cookies. It records the page, the site you came from, your browser and device type and your approximate country, and we see totals only.</li>
+            <li>The <a href="/contact">contact form</a> emails your name, email address, message, the page you sent it from and your approximate country to us. The form service keeps no copy; the conversation then lives in our mailbox and yours. It limits how many messages one IP address can send in a minute.</li>
+            <li>The pages remember your light or dark choice in your browser.</li>
+          </ul>
+
+          <h2 id="services">Services we use</h2>
+          <ul>
+            <li><strong>Cloudflare</strong>: hosting for this site and several apps, sending our email, Turnstile and visit counts.</li>
+            <li><strong>Google</strong>: only if you choose &#8220;Sign in with Google&#8221;.</li>
+            <li><strong>Stripe</strong>: card payments in the apps that sell something. We never see your card number.</li>
+            <li><strong>Our own servers</strong> run the sign-in service, the mail server and LeftHandCloud.</li>
+          </ul>
+          <p>Some apps use AI services or other providers of their own; each app&#8217;s section names them.</p>
+          <p>Our servers are in the United States: sign-in and mail run in a US data center, LeftHandCloud on our own server in California, and the websites on Cloudflare&#8217;s worldwide network.</p>
+
+          <h2 id="cookies">Cookies</h2>
+          <p>LeftHandDev itself uses only cookies that are needed to keep you signed in and to protect the sign-in forms. There are no advertising or cross-site tracking cookies. Each app lists its own cookies.</p>
+
+          <h2 id="keep">How long we keep things</h2>
+          <ul>
+            <li>Your account: until you ask us to delete it.</li>
+            <li>Unconfirmed signup requests: they stop working after 30 minutes.</li>
+            <li>Each app sets its own periods, listed in its section.</li>
+          </ul>
+          <ul><li>Deleted accounts: removed within 30 days, and from backups within 30 more.</li><li>Sign-in and server logs: 30 days.</li><li>Mail backups: 14 days. LeftHandCloud trash: 30 days.</li></ul>
+
+          <h2 id="students">Students and children</h2>
+          <p>LeftHandDev accounts are mainly for teachers. Students don&#8217;t need one: in the classroom apps they join a class with the code their teacher gives them, and that app&#8217;s section explains what it keeps.</p>
+          <p>A school or teacher that uses a LeftHandDev app with students decides what student information goes into it, and can ask us to correct or delete it.</p>
+          <p>LeftHandDev accounts are for people 13 and older; signup asks you to confirm it. Children under 13 use our classroom apps only through their school or teacher, with a class code. If we learn an account belongs to a child under 13, we delete it and its data.</p><p>In the classroom apps we act for the school as a &#8220;school official&#8221; under FERPA: we use student information only to run the tool for the class, and never sell it or use it for ads. For students under 13 we rely on the consent of the school or teacher (COPPA). We sign the California Student Data Privacy Agreement on request.</p>
+
+          <h2 id="choices">Your choices</h2>
+          <ul>
+            <li>Change your name, password and passkeys on <a href="https://login.lefthanddev.com/account">your account page</a>.</li>
+            <li>Ask for a copy of your data, a correction, or deletion of your account through the <a href="/contact">contact form</a>. There is no delete button yet.</li>
+            <li>Deleting your LeftHandDev account does not by itself delete what you saved in each app; ask for that at the same time, and we will tell you what each app removes.</li>
+          </ul>
+          <p>We answer within 30 days. We confirm a request by replying to the account&#8217;s own email address. Everyone gets the rights California law gives (access, correction and deletion), wherever they live.</p>
+
+          <h2 id="each-app">Each app</h2>
+          <p>Apps that hold student work or take payments have their own page. The rest are summarised here.</p>
+          <ul class="app-index">
+            <li><a href="/privacy/bookshelf">book<span class="sh">SH</span>elf</a></li>
+            <li><a href="/privacy/rashio">rā<span class="sh">SH</span>io</a></li>
+            <li><a href="/privacy/shcode">se<span class="sh">SH</span>ion</a></li>
+            <li><a href="/privacy/inishial">ini<span class="sh">SH</span>ial</a></li>
+            <li><a href="/privacy/4u3d">4U3D shop</a></li>
+          </ul>
+
+          <h3 id="vershion">ver<span class="sh">SH</span>ion and D.A.D</h3>
+          <p>Your question banks and exams stay on your own device unless you publish to the shared question pool. Teacher accounts hold your email, name, school and a link that shows you work there, a password hash (unless you only use LeftHandDev), and sign-in sessions with your browser&#8217;s user-agent. Rate limits never store your raw IP address.</p>
+          <p>AI features: when you import pages, the page images and your note go to an AI provider (by default a low-cost inference service; OpenRouter with data collection turned off is the other option). The converted text is kept for 72 hours; prompts and replies are not saved. If you grade student work with photos, the photos go to the AI service you chose in the app and are kept only on your device. Credit purchases go through Stripe.</p>
+          <p>You can export your data from your account and delete the account; deleting asks for your password, so an account made through LeftHandDev sets one by email first. verSHion&#8217;s own <a href="https://vershion.lefthanddev.com/legal/privacy.html">pool privacy page</a> has the details.</p>
+          
+
+          <h3 id="officecraft">OfficeCraft</h3>
+          <p>OfficeCraft keeps no documents on a server: files stay in a folder you pick, in your browser&#8217;s private storage, or in LeftHandCloud if you open them from there. Signing in with LeftHandDev sets an 8-hour cookie that holds only your account id and email. Settings, and any AI keys you enter, stay in your browser; AI features send text only to the AI service you set up yourself.</p>
+
+          <h3>Apps with no sign-in</h3>
+          <p>The other tools on the <a href="/">home page</a> (for example equaSHion, moSHion, spaSHial and transformaSHion) have no accounts. What you type stays in your browser.</p>
+          <p>Every lefthanddev.com site counts visits with Cloudflare&#8217;s cookieless counter. opSHion&#8217;s class data is numbers only and is deleted after 400 days.</p>
+
+          <h2 id="changes">Changes</h2>
+          <p>If this policy changes in a way that matters, we will update the date above and say so on the account page or by email before it takes effect.</p>
+          <p>California law applies. Where an app&#8217;s own policy says more than this one, the app&#8217;s policy applies to that app.</p>
+        </article>
+      </div>
+    </main>
+  <!-- footer:start -->
+  <footer>
+      <span>LeftHandDev &middot; <span id="year">2026</span></span>
+      <nav aria-label="Site">
+        <a href="/apps">Apps</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="/contact">Contact</a><a href="https://github.com/shuff57">GitHub</a>
+      </nav>
+    </footer>
+  </div>
+  <!-- footer:end -->
+</body>
+</html>

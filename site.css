@@ -145,6 +145,7 @@ p { text-wrap: pretty; } h1, h2, h3 { text-wrap: balance; }
 .draft p { margin: 0.25rem 0; }
 .owner { margin: 0.75rem 0; padding: 0.5rem 0.75rem; border-left: 4px solid var(--draft-ink); background: var(--draft-bg); color: var(--draft-ink); font-size: 0.95rem; }
 .owner::before { content: "For the owner: "; font-weight: 700; }
+.owner.proposed::before { content: "Proposed, owner to confirm: "; }
 .app-index { list-style: none; padding: 0 !important; display: grid; gap: 0.25rem; }
 table.facts { width: 100%; border-collapse: collapse; margin: 0.75rem 0 1rem; font-size: 0.95rem; }
 table.facts th, table.facts td { text-align: left; vertical-align: top; padding: 0.45rem 0.5rem 0.45rem 0; border-bottom: 1px dashed color-mix(in srgb, var(--ink) 35%, transparent); }

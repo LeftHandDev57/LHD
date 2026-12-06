@@ -285,6 +285,7 @@ ${appsSection()}
 <h2>Sign out</h2>
 <button id="signout" type="button">Sign out of LeftHandDev</button>
 </div>
+<p><small><a href="${SITE}/privacy">Privacy</a> &middot; <a href="${SITE}/terms">Terms</a></small></p>
 <noscript>Enable JavaScript to manage your account.</noscript>
 <script src="/account/app.js" defer></script>`, 200, `<nav aria-label="Account"><a href="${SITE}/apps">Apps</a><a href="${SITE}/">LeftHandDev home</a></nav>`);
   const csp = result.headers.get('Content-Security-Policy');

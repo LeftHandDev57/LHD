@@ -75,6 +75,11 @@ async function sendVerification(env, request, fields) {
   if (options?.pilot && email !== env.FIRST_PARTY_CANARY_EMAIL) {
     return signupPage('Use the email address reserved for this pilot.', options);
   }
+  // Accounts are for people 13 and older (privacy policy, "Students and children"); younger students
+  // use class codes through their teacher.
+  if (fields.get('age13') !== '1') {
+    return signupPage('Confirm that you are 13 or older to create a LeftHandDev account.', options);
+  }
   if (kind === 'branded' && (name.length < 3 || name.length > 30 || !namePattern.test(name) || reserved.has(name))) {
     return signupPage('Enter an available name with 3–30 letters, digits, periods or hyphens.', options);
   }

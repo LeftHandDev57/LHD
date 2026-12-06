@@ -19,6 +19,13 @@ export const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 export const PAGES = {
   'apps.html': 'apps',
   'contact.html': 'contact',
+  'privacy.html': '',
+  'terms.html': '',
+  'privacy/bookshelf.html': '',
+  'privacy/rashio.html': '',
+  'privacy/shcode.html': '',
+  'privacy/inishial.html': '',
+  'privacy/4u3d.html': '',
 };
 
 
@@ -40,7 +47,7 @@ export function appCards(apps = APPS) {
 <p class="tag">${escapeHtml(app.tagline)}</p>
 <p class="addr">${escapeHtml(host(app.url))}</p>
 <p class="signin" data-signin="${escapeHtml(app.signIn)}">${escapeHtml(SIGN_IN_TEXT[app.signIn])}</p>
-<p class="links">${primary}${open}</p>
+<p class="links">${primary}${open}<a href="${escapeHtml(app.privacy)}" aria-label="${label} privacy">Privacy</a></p>
 </li>`;
   });
   return `<ul class="apps" aria-label="LeftHandDev apps">\n${cards.join('\n')}\n</ul>`;
@@ -96,7 +103,7 @@ export function footerBlock() {
   return `<footer>
       <span>LeftHandDev &middot; <span id="year">2026</span></span>
       <nav aria-label="Site">
-        <a href="/apps">Apps</a><a href="/contact">Contact</a><a href="https://github.com/shuff57">GitHub</a>
+        <a href="/apps">Apps</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="/contact">Contact</a><a href="https://github.com/shuff57">GitHub</a>
       </nav>
     </footer>
   </div>`;

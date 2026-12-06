@@ -9,6 +9,7 @@
 //          'both'         LeftHandDev account, or the app's own password for now
 //          'own'          the app's own sign-in for now
 // status:  'live' | 'pilot' (invited accounts only) | 'soon' (not open yet)
+// privacy: where the app's privacy notes live on lefthanddev.com
 // group:   'workspace' (mail and files) | 'apps'; the switcher shows them as two sections
 // mark:    up to 3 characters for the switcher tile; color: the tile colour (#rrggbb)
 // short:   optional shorter label for a switcher tile
@@ -26,6 +27,7 @@ export const APPS = Object.freeze([
     signInUrl: 'https://pilot-mail.lefthanddev.com/',
     signIn: 'lefthanddev',
     status: 'pilot',
+    privacy: '/privacy#mail',
     group: 'workspace',
     mark: 'M',
     color: '#1d4f91',
@@ -39,6 +41,7 @@ export const APPS = Object.freeze([
     signInUrl: 'https://drive.lefthanddev.com/',
     signIn: 'own',
     status: 'pilot',
+    privacy: '/privacy#cloud',
     group: 'workspace',
     mark: 'C',
     color: '#00646e',
@@ -52,6 +55,7 @@ export const APPS = Object.freeze([
     signInUrl: 'https://oerbookshelf.app/auth/login',
     signIn: 'lefthanddev',
     status: 'live',
+    privacy: '/privacy/bookshelf',
     group: 'apps',
     mark: 'bS',
     color: '#4e2a84',
@@ -64,6 +68,7 @@ export const APPS = Object.freeze([
     signInUrl: 'https://rashio.app/signin',
     signIn: 'both',
     status: 'live',
+    privacy: '/privacy/rashio',
     group: 'apps',
     mark: 'rS',
     color: '#9b1c4a',
@@ -76,6 +81,7 @@ export const APPS = Object.freeze([
     signInUrl: 'https://vershion.lefthanddev.com/',
     signIn: 'both',
     status: 'live',
+    privacy: '/privacy#vershion',
     group: 'apps',
     mark: 'vS',
     color: '#1f6f43',
@@ -88,6 +94,7 @@ export const APPS = Object.freeze([
     signInUrl: 'https://dad.lefthanddev.com/',
     signIn: 'own',
     status: 'live',
+    privacy: '/privacy#vershion',
     group: 'apps',
     mark: 'DAD',
     color: '#245a7a',
@@ -100,6 +107,7 @@ export const APPS = Object.freeze([
     signInUrl: 'https://officecraft.lefthanddev.com/account',
     signIn: 'lefthanddev',
     status: 'live',
+    privacy: '/privacy#officecraft',
     group: 'apps',
     mark: 'oc',
     color: '#8a3b12',
@@ -112,6 +120,7 @@ export const APPS = Object.freeze([
     signInUrl: 'https://inishial.lefthanddev.com/',
     signIn: 'own',
     status: 'live',
+    privacy: '/privacy/inishial',
     group: 'apps',
     mark: 'iS',
     color: '#6b3fa0',
@@ -124,6 +133,7 @@ export const APPS = Object.freeze([
     signInUrl: 'https://shcode.pages.dev/',
     signIn: 'own',
     status: 'live',
+    privacy: '/privacy/shcode',
     group: 'apps',
     mark: 'sS',
     color: '#7a4b00',
@@ -136,6 +146,7 @@ export const APPS = Object.freeze([
     signInUrl: 'https://4u3d.lefthanddev.com/',
     signIn: 'own',
     status: 'soon',
+    privacy: '/privacy/4u3d',
     group: 'apps',
     mark: '4U',
     color: '#3a4a5c',

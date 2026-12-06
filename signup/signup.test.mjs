@@ -115,10 +115,13 @@ function environment(t, overrides = {}) {
     ...overrides,
   };
   const get = path => worker.fetch(new Request(origin + path), env);
+  // Signup posts confirm the 13-or-older box unless a test says otherwise (age13: null leaves it out).
+  const withAge = (path, fields) => path === '/signup' && !Object.hasOwn(fields, 'age13') ? { age13: '1', ...fields }
+    : Object.fromEntries(Object.entries(fields).filter(([, value]) => value !== null));
   const post = (path, fields, from = origin) => worker.fetch(new Request(origin + path, {
     method: 'POST',
     headers: { Origin: from },
-    body: new URLSearchParams(fields),
+    body: new URLSearchParams(withAge(path, fields)),
   }), env);
   const code = () => email.at(-1).text.match(/\/signup\/verify#([a-f0-9]{64})/)[1];
   const setup = (path, fields, cookie, from = issuer) => worker.fetch(new Request(issuer + path,
@@ -256,7 +259,7 @@ function checkedMode(t, verdict = { success: true }) {
   const send = (extra = {}, ip = '203.0.113.9') => worker.fetch(new Request(origin + '/signup', {
     method: 'POST',
     headers: { Origin: origin, 'CF-Connecting-IP': ip },
-    body: new URLSearchParams({ kind: 'personal', email: 'stranger@example.com', source: 'bookshelf', return: '/', ...extra }),
+    body: new URLSearchParams({ kind: 'personal', email: 'stranger@example.com', source: 'bookshelf', return: '/', age13: '1', ...extra }),
   }), app.env);
   return { ...app, calls, send };
 }
@@ -588,4 +591,22 @@ test('homepage sign-in gives the Admin shortcut only to the invitation owner', a
   assert.deepEqual(await (await getStatus(cookie.replace('=', '=invalid'))).json(), { expiresAt: null });
   const invitePage = await worker.fetch(new Request(origin + '/signup/admin', { headers: { Cookie: cookie } }), app.env);
   assert.match(await invitePage.text(), /Send a signup invitation/);
+});
+
+test('signup asks people to confirm they are 13 or older, and refuses without it', async t => {
+  const app = openMode(t);
+  for (const path of ['/signup', '/signup?source=bookshelf&return=%2F']) {
+    const form = await (await app.get(path)).text();
+    assert.match(form, /<input id="age13" name="age13" type="checkbox" value="1" required>/, path);
+    assert.match(form, /13 or older/, path);
+  }
+  const refused = await app.post('/signup', { kind: 'personal', email: 'young@example.com', source: 'bookshelf', return: '/', age13: null });
+  assert.equal(refused.status, 400);
+  assert.match(await refused.text(), /Confirm that you are 13 or older/);
+  const wrong = await app.post('/signup', { kind: 'personal', email: 'young@example.com', source: 'bookshelf', return: '/', age13: 'on' });
+  assert.equal(wrong.status, 400, 'only the form value counts');
+  assert.equal(app.email.length, 0, 'no verification email without the confirmation');
+  const ok = await app.post('/signup', { kind: 'personal', email: 'adult@example.com', source: 'bookshelf', return: '/' });
+  assert.match(await ok.text(), /Check your inbox/);
+  assert.equal(app.email.length, 1);
 });
