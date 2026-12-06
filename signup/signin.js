@@ -129,6 +129,8 @@ async function termsStep(result) {
     later.hidden = true;
     note.textContent = message;
     note.dataset.state = 'error';
+    // The buttons that had focus are gone; put it on the message so a keyboard or screen reader user lands there.
+    if (note.focus) note.focus();
   };
   let code = '';
   let tos = null;
@@ -179,6 +181,7 @@ async function termsStep(result) {
   decline.hidden = true;
   later.hidden = true;
   note.textContent = 'You’ve been signed out.';
+  if (text.focus) text.focus();
 }
 `;
 
@@ -607,12 +610,12 @@ ${googleBlock(env)}<p id="signin-status" role="status" aria-live="polite"></p>
 </div>
 <div id="terms-step" hidden>
 <h2>One more step</h2>
-<p id="terms-text"></p>
+<p id="terms-text" tabindex="-1"></p>
 <p>Read the <a href="https://lefthanddev.com/terms">Terms</a> and the <a href="https://lefthanddev.com/privacy">Privacy Policy</a>.</p>
 <p><button id="terms-accept" type="button" disabled>I’m 13 or older, and I agree</button></p>
 <p><button id="terms-decline" type="button" class="quiet" disabled>I’m under 13</button></p>
 <p><button id="terms-later" type="button" class="quiet" disabled hidden>Not now</button></p>
-<p id="terms-status" role="status" aria-live="polite"></p>
+<p id="terms-status" role="status" aria-live="polite" tabindex="-1"></p>
 </div>
 <noscript>Enable JavaScript to sign in.</noscript>
 <script src="/signin/app.js" defer></script>`, 200, '<nav aria-label="Account"><a href="https://lefthanddev.com/signup/">Create an account</a></nav>'));
@@ -622,12 +625,12 @@ const providerView = () => withConnect(page('Signing you in', `
 <p id="provider-back" hidden><a id="provider-back-link" href="/account">Back to sign in</a></p>
 <div id="terms-step" hidden>
 <h2>One more step</h2>
-<p id="terms-text"></p>
+<p id="terms-text" tabindex="-1"></p>
 <p>Read the <a href="https://lefthanddev.com/terms">Terms</a> and the <a href="https://lefthanddev.com/privacy">Privacy Policy</a>.</p>
 <p><button id="terms-accept" type="button" disabled>I’m 13 or older, and I agree</button></p>
 <p><button id="terms-decline" type="button" class="quiet" disabled>I’m under 13</button></p>
 <p><button id="terms-later" type="button" class="quiet" disabled hidden>Not now</button></p>
-<p id="terms-status" role="status" aria-live="polite"></p>
+<p id="terms-status" role="status" aria-live="polite" tabindex="-1"></p>
 </div>
 <noscript>Enable JavaScript to sign in.</noscript>
 <script src="/signin/provider.js" defer></script>`, 200, '<nav aria-label="Account"><a href="https://lefthanddev.com/signup/">Create an account</a></nav>'));

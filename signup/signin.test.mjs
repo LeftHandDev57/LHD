@@ -896,6 +896,7 @@ test('terms step: "I’m under 13" signs the browser out, explains class codes, 
   assert.match(page.termsStatus.textContent, /signed out/);
   assert.equal(page.termsAccept.hidden, true);
   assert.equal(page.termsDecline.hidden, true);
+  assert.equal(page.termsText.focused, true, 'focus moves to the explanation, not a hidden button');
   assert.deepEqual(page.assigned, []);
 });
 
@@ -940,6 +941,7 @@ test('terms step: if the terms cannot be read, or saving fails, the page says so
   const unreadable = await signInPage({ email: 'a@example.com', password: 'pw', terms: true, routes: termsRoutes({ [authorizePath]: () => needsTerms(), [tosPath]: () => json({}, 500) }) });
   await settle(unreadable);
   assert.match(unreadable.termsStatus.textContent, /couldn’t be shown/);
+  assert.equal(unreadable.termsStatus.focused, true, 'focus moves to the message');
   assert.equal(unreadable.termsAccept.hidden, true);
   assert.deepEqual(unreadable.assigned, []);
   const noCode = await signInPage({ email: 'a@example.com', password: 'pw', terms: true, routes: termsRoutes({ [authorizePath]: () => json({}, 206) }) });
