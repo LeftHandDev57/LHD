@@ -79,7 +79,10 @@ button. The panels fit a 360 px screen.
 
 ## Changing the app list
 
-`/apps.json` is the one list, shared with the `/apps` page. After editing it run
+`/apps.json` is the one list, shared with the `/apps` page. The switcher uses `id`, `name`,
+`url` and `tagline`, plus optional tile fields: `short` (tile label), `group`
+(`workspace` or `apps`), `mark` (1 to 3 characters) and `color` (`#rrggbb`, white text
+must stay readable). After editing it run
 `node switcher/tools/sync-apps.mjs`, which copies it into `v1.js`; the tests fail
 if the two differ. Only `https:` addresses are shown.
 

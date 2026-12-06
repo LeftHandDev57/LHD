@@ -42,6 +42,7 @@
     {
       "id": "mail",
       "name": "LeftHandDev Mail",
+      "short": "Mail",
       "url": "https://pilot-mail.lefthanddev.com/",
       "group": "workspace",
       "mark": "M",
@@ -51,6 +52,7 @@
     {
       "id": "cloud",
       "name": "LeftHandCloud",
+      "short": "Cloud",
       "url": "https://drive.lefthanddev.com/",
       "group": "workspace",
       "mark": "C",
@@ -172,6 +174,7 @@
       out.push({
         id: a.id,
         name: chars(a.name.trim()).slice(0, 40).join(''),
+        short: typeof a.short === 'string' && a.short.trim() ? chars(a.short.trim()).slice(0, 16).join('') : '',
         url: url,
         group: a.group === 'workspace' ? 'workspace' : 'apps',
         mark: chars(mark).slice(0, a.mark ? 3 : 1).join(''),
@@ -251,7 +254,7 @@
     '.tile:hover{background:rgba(127,127,127,.14);background:var(--lhd-sw-hover,color-mix(in srgb,currentColor 10%,transparent))}',
     '.tile[aria-current=page]{box-shadow:inset 0 0 0 2px var(--lhd-sw-accent,currentColor)}',
     '.mark{display:grid;place-items:center;width:2.75rem;height:2.75rem;border-radius:12px;color:#fff;font-weight:700;font-size:1rem;letter-spacing:-.02em;line-height:1}',
-    '.name{font-size:.85rem;line-height:1.2;overflow-wrap:anywhere}',
+    '.name{font-size:.85rem;line-height:1.2;overflow-wrap:break-word;hyphens:auto;max-width:100%}',
     '.more{display:block;margin:.75rem auto 0;padding:.5rem 1rem;width:max-content;border:1px solid rgba(127,127,127,.45);border-radius:999px;font-size:.9rem;font-weight:600;text-decoration:none}',
     '.more:hover,.manage:hover,.out:hover{background:rgba(127,127,127,.14);background:var(--lhd-sw-hover,color-mix(in srgb,currentColor 10%,transparent))}',
     '.who{display:grid;justify-items:center;gap:.35rem;text-align:center;padding:.25rem 0 .75rem}',
@@ -417,9 +420,10 @@
           var mark = el('span', { class: 'mark', 'aria-hidden': 'true', text: a.mark });
           mark.style.background = a.color;
           return el('li', null, [el('a', {
-            class: 'tile', href: a.url, title: a.description || null,
+            class: 'tile', href: a.url, title: a.description ? a.name + ': ' + a.description : a.name,
+            'aria-label': a.short && a.short !== a.name ? a.name : null,
             'aria-current': a.id === o.current ? 'page' : null
-          }, [mark, el('span', { class: 'name', text: a.name })])]);
+          }, [mark, el('span', { class: 'name', text: a.short || a.name })])]);
         })));
       });
       var panel = el('div', { class: 'panel' }, [el('h2', { id: id + '-apps-h', text: 'LeftHandDev apps' })]

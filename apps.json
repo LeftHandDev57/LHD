@@ -12,7 +12,8 @@
       "privacy": "/privacy#mail",
       "group": "workspace",
       "mark": "M",
-      "color": "#1d4f91"
+      "color": "#1d4f91",
+      "short": "Mail"
     },
     {
       "id": "cloud",
@@ -25,7 +26,8 @@
       "privacy": "/privacy#cloud",
       "group": "workspace",
       "mark": "C",
-      "color": "#00646e"
+      "color": "#00646e",
+      "short": "Cloud"
     },
     {
       "id": "bookshelf",

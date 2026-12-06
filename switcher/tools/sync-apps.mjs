@@ -14,9 +14,9 @@ export function appsFromJson(text) {
   const data = JSON.parse(text);
   if (!data || data.version !== 1 || !Array.isArray(data.apps)) throw new Error('apps.json must be {"version":1,"apps":[...]}');
   // Only the fields the switcher draws; the launcher keeps more in apps.json (signInUrl, status, privacy...).
-  // `group`, `mark` and `color` are optional: without them an app goes under "Apps" with its first letter.
-  return data.apps.map(({ id, name, url, group, mark, color, description, tagline }) =>
-    JSON.parse(JSON.stringify({ id, name, url, group, mark, color, description: description ?? tagline })));
+  // `short` (tile label), `group`, `mark` and `color` are optional: without them an app goes under "Apps" with its first letter.
+  return data.apps.map(({ id, name, short, url, group, mark, color, description, tagline }) =>
+    JSON.parse(JSON.stringify({ id, name, short, url, group, mark, color, description: description ?? tagline })));
 }
 
 export function withApps(script, apps) {
