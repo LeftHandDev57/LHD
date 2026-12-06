@@ -15,6 +15,8 @@ The front page is static and has no build step. The account signup runs in a sep
 | `img/` | WebP screenshots for the project cards. |
 | `favicon*`, `apple-touch-icon.png` | Icons. There are light and dark SVG favicons. |
 | `robots.txt` | Allows everything. |
+| `apps.json` | The list of LeftHandDev apps, shared by the `/apps` page and the app switcher. |
+| `switcher/` | The [app switcher](switcher/README.md): `v1.js`, which every app embeds, plus a demo page and tests. |
 
 The contact form is not part of this repo. The page loads it from `contact.lefthanddev.com/embed.js`.
 
@@ -54,7 +56,8 @@ connected to Git, so **pushing to `main` does not publish it**. Deploy the commi
 
 ```sh
 dir=$(mktemp -d)
-git archive HEAD ':(exclude)README.md' ':(exclude).gitignore' ':(exclude)signup' ':(exclude)ops' ':(exclude)docs' | tar -x -C "$dir"
+git archive HEAD ':(exclude)README.md' ':(exclude).gitignore' ':(exclude)signup' ':(exclude)ops' ':(exclude)docs' \
+  ':(exclude)switcher/README.md' ':(exclude)switcher/test' ':(exclude)switcher/tools' | tar -x -C "$dir"
 npx wrangler pages deploy "$dir" --project-name lefthanddev --branch main
 ```
 

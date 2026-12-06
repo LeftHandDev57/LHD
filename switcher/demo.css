@@ -1,0 +1,32 @@
+/* A stand-in "app" dressed in the home page's palette, to show the switcher picking up a host's look. */
+@font-face { font-family: "Bricolage"; src: url(../fonts/bricolage-latin.woff2) format("woff2"); font-weight: 200 800; font-display: swap; }
+:root {
+  --paper: #f4f4f1; --card: #fbfbf9; --ink: #1c1f24; --ink-soft: #414852; --red: #4e2a84;
+  --edge: rgba(30, 40, 60, 0.16);
+  color-scheme: light;
+}
+:root[data-theme="dark"] {
+  --paper: #1b1e23; --card: #272b32; --ink: #e8eaee; --ink-soft: #c3c8d0; --red: #b48ef0;
+  --edge: rgba(255, 255, 255, 0.14);
+  color-scheme: dark;
+}
+*, *::before, *::after { box-sizing: border-box; }
+body { margin: 0; background: var(--paper); color: var(--ink); font-family: "Bricolage", ui-sans-serif, system-ui, sans-serif; font-size: 1.0625rem; line-height: 1.55; }
+a { color: inherit; }
+:focus-visible { outline: 3px solid var(--red); outline-offset: 3px; border-radius: 3px; }
+
+.bar { display: flex; align-items: center; gap: 0.75rem; padding: 0.5rem 16px; border-bottom: 2px solid var(--ink); }
+.brand { font-weight: 750; text-decoration: none; white-space: nowrap; }
+.app { color: var(--ink-soft); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.theme { margin-left: auto; font: inherit; font-size: 0.85rem; font-weight: 600; color: inherit; background: none; border: 1.5px solid currentColor; border-radius: 999px; padding: 0.2rem 0.7rem; cursor: pointer; white-space: nowrap; }
+
+/* The switcher's knobs, set from the host's own tokens. */
+[data-lhd-switcher] { --lhd-sw-bg: var(--card); --lhd-sw-fg: var(--ink); --lhd-sw-accent: var(--red); --lhd-sw-border: 1px solid var(--edge); }
+
+main { max-width: 44rem; margin: 0 auto; padding: 1.5rem 16px 3rem; }
+h1 { font-size: clamp(1.8rem, 6vw, 2.6rem); line-height: 1.05; margin: 0.5rem 0 1rem; }
+fieldset { border: 1.5px solid var(--edge); border-radius: 6px; padding: 0.75rem 1rem; display: grid; gap: 0.35rem; }
+legend { font-weight: 650; padding: 0 0.3rem; }
+#log { min-height: 1.6em; font-weight: 600; color: var(--red); }
+pre { background: var(--card); border: 1px solid var(--edge); border-radius: 6px; padding: 0.75rem; overflow-x: auto; font-size: 0.85rem; }
+@media (max-width: 420px) { .app { display: none; } }

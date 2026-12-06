@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "apps": [
+    { "id": "mail", "name": "Mail", "url": "https://pilot-mail.lefthanddev.com/", "description": "LeftHandDev mail (MailCraft).", "group": "workspace", "mark": "M", "color": "#1d4f91" },
+    { "id": "cloud", "name": "Cloud", "url": "https://drive.lefthanddev.com/", "description": "LeftHandCloud files and folders.", "group": "workspace", "mark": "C", "color": "#00646e" },
+    { "id": "bookshelf", "name": "bookSHelf", "url": "https://oerbookshelf.app/", "description": "Open textbooks with notes and decks.", "group": "apps", "mark": "bS", "color": "#4e2a84" },
+    { "id": "rashio", "name": "rāSHio", "url": "https://rashio.app/", "description": "Statistics practice for a class.", "group": "apps", "mark": "rS", "color": "#9b1c4a" },
+    { "id": "vershion", "name": "verSHion", "url": "https://vershion.lefthanddev.com/", "description": "Versioned assessments (D.A.D).", "group": "apps", "mark": "vS", "color": "#1f6f43" },
+    { "id": "officecraft", "name": "officecraft", "url": "https://officecraft.lefthanddev.com/", "description": "Office documents in the browser.", "group": "apps", "mark": "oc", "color": "#8a3b12" },
+    { "id": "4u3d", "name": "4U3D shop", "url": "https://4u3d.lefthanddev.com/", "description": "The 3D print shop.", "group": "apps", "mark": "4U", "color": "#3a4a5c" },
+    { "id": "inishial", "name": "inishial", "url": "https://inishial.lefthanddev.com/", "description": "Reading checks for families.", "group": "apps", "mark": "iS", "color": "#6b3fa0" },
+    { "id": "shcode", "name": "shCode", "url": "https://shcode.pages.dev/", "description": "The CS lab.", "group": "apps", "mark": "sC", "color": "#7a4b00" }
+  ]
+}

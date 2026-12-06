@@ -1,0 +1,99 @@
+# LeftHandDev app switcher
+
+One script gives every LeftHandDev app the same two header buttons: a grid of the
+LeftHandDev apps, and an account menu with "Manage your LeftHandDev account" and
+"Sign out". It is served from the home page's Pages project at
+`https://lefthanddev.com/switcher/v1.js`.
+
+## Add it to an app
+
+```html
+<div data-lhd-switcher data-current="bookshelf"
+     data-name="Ada Lovelace" data-email="ada@example.com"
+     data-signout="/logout"></div>
+<script src="https://lefthanddev.com/switcher/v1.js" defer></script>
+```
+
+Put the placeholder where the buttons should sit (usually the right end of the
+header). All options are optional:
+
+| Attribute | What it does |
+|---|---|
+| `data-current` | The app's `id` from `apps.json`. Its tile is marked as the current page. |
+| `data-name`, `data-email` | Who is signed in, as the app already knows it. The script cannot read the LeftHandDev session from another site, so without these the menu shows no name. |
+| `data-signed-in` | Present means someone is signed in even though no name or email is passed. |
+| `data-signin` | Where "Sign in" goes when nobody is signed in. Relative or `https:`. |
+| `data-signout` | Present means show "Sign out". See below. |
+| `data-show` | `apps` or `account` shows only one of the two buttons. |
+| `data-account` | Another `https:` account page, for staging. |
+
+Changing `data-name` or `data-email` later (after the app loads its user) updates
+the menu. Placeholders that a framework adds later are mounted automatically.
+
+### Sign-out
+
+Clicking "Sign out" fires a cancelable `lhd-switcher:signout` event on the
+placeholder (it bubbles to `document`). Apps whose sign-out is a POST with a CSRF
+token (Better Auth, Auth.js) handle the event, call `event.preventDefault()` and
+sign out their own way:
+
+```js
+document.addEventListener('lhd-switcher:signout', (e) => { e.preventDefault(); signOut(); });
+```
+
+If nothing cancels the event and `data-signout` holds an address, the browser goes
+there. Leave the value empty to rely on the event alone.
+
+This ends the app's own session only. While the LeftHandDev session is alive, the
+next "Sign in" goes straight through without a password. To end that too, the app
+can finish its sign-out at `https://login.lefthanddev.com/auth/v1/oidc/logout`.
+
+## Look
+
+The buttons and panels live in a shadow root, use the page's font and text
+colour, and follow the page's light or dark theme through `Canvas`/`CanvasText`.
+A page with its own theme switch should set the panel colours from its own
+tokens, on the placeholder or any ancestor:
+
+```css
+[data-lhd-switcher] { --lhd-sw-bg: var(--card); --lhd-sw-fg: var(--ink); --lhd-sw-accent: var(--brand); }
+```
+
+Other knobs: `--lhd-sw-border`, `--lhd-sw-radius`, `--lhd-sw-shadow`,
+`--lhd-sw-hover`, `--lhd-sw-size` (button size) and `--lhd-sw-width` (panel width).
+
+## Content-Security-Policy
+
+Add `https://lefthanddev.com` to `script-src`. The script makes no requests of its
+own (the app list is built in), so `connect-src` needs nothing. It adds no
+`<style>` element and no `style` attribute, so it works under `style-src 'self'`.
+A page that allows scripts only by nonce with `'strict-dynamic'` must give the
+`<script>` tag its nonce.
+
+## Keyboard and screen readers
+
+Each button opens a modal panel and says so (`aria-haspopup`, `aria-expanded`).
+Focus moves into the panel, Tab stays inside it, arrow keys, Home and End move
+between apps, and Escape or a click outside closes it and returns focus to the
+button. The panels fit a 360 px screen.
+
+## Changing the app list
+
+`/apps.json` is the one list, shared with the `/apps` page. After editing it run
+`node switcher/tools/sync-apps.mjs`, which copies it into `v1.js`; the tests fail
+if the two differ. Only `https:` addresses are shown.
+
+## Versions
+
+`v1.js` keeps working for every app that embeds it. Additions that do not break
+an existing embed go into `v1.js`; anything that would break one ships as `v2.js`
+beside it.
+
+## Tests
+
+```sh
+node --test switcher/test/switcher.test.mjs   # list, links, options
+node switcher/test/browser.mjs [shots-dir]    # real browser, needs Playwright
+```
+
+`switcher/demo.html` shows every state under the strictest CSP any LeftHandDev page uses.
