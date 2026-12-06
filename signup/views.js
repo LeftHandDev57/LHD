@@ -33,7 +33,7 @@ button.provider svg{flex:none}
 @media(prefers-color-scheme:dark){[data-state=error]{color:#ff8a80}}
 `;
 
-export function page(title, body, status = 200, accountLinks = false) {
+export function page(title, body, status = 200, accountLinks = false, { turnstile = false } = {}) {
   return new Response(`<!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${title} | Left Hand Dev</title><link rel="icon" href="/favicon.svg"><link rel="stylesheet" href="/signup/style.css">
@@ -46,7 +46,8 @@ export function page(title, body, status = 200, accountLinks = false) {
     status,
     headers: {
       'Content-Type': 'text/html; charset=utf-8',
-      'Content-Security-Policy': "default-src 'none'; style-src 'self'; script-src 'self'; font-src 'self'; img-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'",
+      'Content-Security-Policy': "default-src 'none'; style-src 'self'; script-src 'self'" + (turnstile ? ' https://challenges.cloudflare.com' : '') +
+        "; font-src 'self'; img-src 'self'; form-action 'self'" + (turnstile ? '; frame-src https://challenges.cloudflare.com' : '') + "; base-uri 'none'; frame-ancestors 'none'",
       'Cache-Control': 'no-store',
       // Native form POSTs need the same-origin Origin header. Keep referrers on this site.
       'Referrer-Policy': 'same-origin',
@@ -87,8 +88,10 @@ ${kind === 'branded' ? `<label for="name">Choose your address</label>
 <div class="address"><input id="name" name="name" autocomplete="username" spellcheck="false" autocapitalize="none" required minlength="3" maxlength="30" aria-describedby="address-domain"><span id="address-domain">@lefthanddev.com</span></div>` : ''}
 <label for="email">${kind === 'personal' ? 'Email address' : 'Recovery email'}</label>
 <input id="email" name="email" type="email" autocomplete="email" required maxlength="254">
+${options.turnstileSiteKey ? `<div class="cf-turnstile" data-sitekey="${escapeHtml(options.turnstileSiteKey)}" data-theme="auto"></div>
+<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>` : ''}
 <button>Send verification email</button></form>
-${rashioSignupAlternative(source, options)}`, error ? 400 : 200, true);
+${rashioSignupAlternative(source, options)}`, error ? 400 : 200, true, { turnstile: Boolean(options.turnstileSiteKey) });
   }
   return page('Create a LeftHandDev account', `
 <p>Use one account to sign in to LeftHandDev apps. Your new address forwards setup and recovery email to an inbox you already use.</p>

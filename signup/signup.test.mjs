@@ -107,6 +107,7 @@ function environment(t, overrides = {}) {
     LHD_PUBLIC_SIGNUP: '1',
     // Older tests build @lefthanddev.com addresses without invitations; production leaves this unset.
     LHD_OPEN_BRANDED_SIGNUP: '1',
+    LHD_TURNSTILE_OPTIONAL: '1',
     STALWART_URL: 'https://mail.example/jmap/',
     RAUTHY_URL: 'https://login.example/auth/v1',
     RAUTHY_KEY: 'test',
@@ -237,6 +238,84 @@ test('open signup keeps @lefthanddev.com addresses by invitation: hidden, refuse
   assert.match(await ok.text(), /Check your inbox/);
   assert.equal((await app.post('/signup/verify', { code: app.code() })).status, 200);
   assert.deepEqual([...app.accounts], ['invited-teacher@lefthanddev.com']);
+});
+
+// Exactly production: open mode, Turnstile required. Cloudflare's siteverify is answered by `verdict`.
+function checkedMode(t, verdict = { success: true }) {
+  const app = openMode(t, { TURNSTILE_SECRET: 'test-turnstile-secret', TURNSTILE_SITE_KEY: '1x00000000000000000000AA' });
+  delete app.env.LHD_TURNSTILE_OPTIONAL;
+  const calls = [];
+  const real = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    if (String(url) !== 'https://challenges.cloudflare.com/turnstile/v0/siteverify') return real(url, init);
+    calls.push({ url: String(url), body: Object.fromEntries(init.body) });
+    if (verdict instanceof Error) throw verdict;
+    return Response.json(verdict, { status: verdict.status ?? 200 });
+  };
+  t.after(() => { globalThis.fetch = real; });
+  const send = (extra = {}, ip = '203.0.113.9') => worker.fetch(new Request(origin + '/signup', {
+    method: 'POST',
+    headers: { Origin: origin, 'CF-Connecting-IP': ip },
+    body: new URLSearchParams({ kind: 'personal', email: 'stranger@example.com', source: 'bookshelf', return: '/', ...extra }),
+  }), app.env);
+  return { ...app, calls, send };
+}
+
+test('open signup shows the Turnstile check, and only that page may load Cloudflare’s script and frame', async t => {
+  const app = checkedMode(t);
+  const response = await app.get('/signup?source=bookshelf&return=%2F');
+  const html = await response.text();
+  assert.match(html, /class="cf-turnstile" data-sitekey="1x00000000000000000000AA"/);
+  assert.match(html, /<script src="https:\/\/challenges\.cloudflare\.com\/turnstile\/v0\/api\.js" async defer>/);
+  const csp = response.headers.get('Content-Security-Policy');
+  assert.match(csp, /script-src 'self' https:\/\/challenges\.cloudflare\.com;/);
+  assert.match(csp, /frame-src https:\/\/challenges\.cloudflare\.com;/);
+  const other = await app.get('/signup/verify');
+  assert.ok(!/challenges\.cloudflare\.com/.test(other.headers.get('Content-Security-Policy')), 'other pages keep the strict policy');
+});
+
+test('open signup refuses a request with no check, a failed check, or an unreachable Cloudflare, and sends no mail', async t => {
+  const none = checkedMode(t);
+  assert.equal((await none.send()).status, 400);
+  assert.equal(none.calls.length, 0, 'no token means Cloudflare is not even asked');
+  assert.equal(none.email.length, 0);
+
+  const failed = checkedMode(t, { success: false, 'error-codes': ['invalid-input-response'] });
+  const refused = await failed.send({ 'cf-turnstile-response': 'bad-token' });
+  assert.equal(refused.status, 400);
+  assert.match(await refused.text(), /complete the check/);
+  assert.equal(failed.email.length, 0);
+
+  const down = checkedMode(t, new Error('network down'));
+  assert.equal((await down.send({ 'cf-turnstile-response': 'any-token' })).status, 400, 'fail closed');
+  assert.equal(down.email.length, 0);
+
+  const http500 = checkedMode(t, { success: true, status: 500 });
+  assert.equal((await http500.send({ 'cf-turnstile-response': 'any-token' })).status, 400, 'a Cloudflare error page is not a pass');
+  assert.equal(http500.email.length, 0);
+});
+
+test('open signup with a passed check sends the mail, and asks Cloudflare with the secret, the token and the visitor address', async t => {
+  const app = checkedMode(t);
+  const longToken = 'x'.repeat(2040); // a real token can reach 2048 characters; with the other fields that is over the 2 KB cap other forms keep
+  const ok = await app.send({ 'cf-turnstile-response': longToken });
+  assert.match(await ok.text(), /Check your inbox/, 'a maximum-size token gets through the signup form reader');
+  assert.equal(app.email.length, 1);
+  assert.deepEqual(app.calls[0].body, { secret: 'test-turnstile-secret', response: longToken, remoteip: '203.0.113.9' });
+});
+
+test('open signup fails closed when the Turnstile secret is missing, and invite mode never asks for the check', async t => {
+  const app = checkedMode(t);
+  delete app.env.TURNSTILE_SECRET;
+  assert.equal((await app.send({ 'cf-turnstile-response': 'token' })).status, 503);
+  assert.equal(app.email.length, 0);
+
+  const invite = checkedMode(t);
+  invite.env.LHD_PUBLIC_SIGNUP = 'invite';
+  invite.env.LHD_SIGNUP_INVITED_EMAILS = 'stranger@example.com';
+  assert.ok(!/cf-turnstile/.test(await (await invite.get('/signup?source=bookshelf&return=%2F')).text()));
+  assert.match(await (await invite.send()).text(), /Check your inbox/);
+  assert.equal(invite.calls.length, 0);
 });
 
 test('paused signup blocks new accounts and allows already-created accounts to finish setup', async t => {

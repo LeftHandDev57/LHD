@@ -71,6 +71,13 @@ invitation unless `LHD_OPEN_BRANDED_SIGNUP=1` is set; leave that unset. `0`
 pauses all new signup. `invite` (described next) admits only invited addresses.
 Which mode production runs is the value in `signup/wrangler.toml`.
 
+Open signup is protected by Cloudflare Turnstile. The public site key is the
+var `TURNSTILE_SITE_KEY`; the secret is the Worker secret `TURNSTILE_SECRET`
+(`npx wrangler secret put TURNSTILE_SECRET`, never in a file or commit). In mode
+`1` the Worker checks the token before it rate-limits or sends any mail, and
+refuses signup (503) if the secret is missing or Cloudflare cannot be reached.
+`LHD_TURNSTILE_OPTIONAL=1` skips the check and exists for tests only.
+
 In invite mode, store the
 comma-separated addresses of intended invitees in the Worker secret
 `LHD_SIGNUP_INVITED_EMAILS`. An empty or missing list admits nobody. Share the

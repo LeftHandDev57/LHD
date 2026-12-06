@@ -7,7 +7,7 @@ export async function sha256(value) {
   return hex(new Uint8Array(digest));
 }
 
-export async function readForm(request) {
+export async function readForm(request, limit = 2048) {
   if (!request.headers.get('Content-Type')?.startsWith('application/x-www-form-urlencoded')) return null;
   const reader = request.body?.getReader();
   if (!reader) return null;
@@ -18,7 +18,7 @@ export async function readForm(request) {
     const { value, done } = await reader.read();
     if (done) return new URLSearchParams(body + decoder.decode());
     length += value.length;
-    if (length > 2048) {
+    if (length > limit) {
       await reader.cancel();
       return null;
     }
