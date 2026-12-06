@@ -41,21 +41,21 @@
   var APPS = /*APPS:BEGIN*/[
     {
       "id": "mail",
-      "name": "Mail",
+      "name": "LeftHandDev Mail",
       "url": "https://pilot-mail.lefthanddev.com/",
       "group": "workspace",
       "mark": "M",
       "color": "#1d4f91",
-      "description": "LeftHandDev mail (MailCraft)."
+      "description": "Webmail for @lefthanddev.com mailboxes."
     },
     {
       "id": "cloud",
-      "name": "Cloud",
+      "name": "LeftHandCloud",
       "url": "https://drive.lefthanddev.com/",
       "group": "workspace",
       "mark": "C",
       "color": "#00646e",
-      "description": "LeftHandCloud files and folders."
+      "description": "Files and folders you can open in OfficeCraft."
     },
     {
       "id": "bookshelf",
@@ -64,7 +64,7 @@
       "group": "apps",
       "mark": "bS",
       "color": "#4e2a84",
-      "description": "Open textbooks with notes and decks."
+      "description": "Open textbooks with worked examples, notes and slides."
     },
     {
       "id": "rashio",
@@ -73,7 +73,7 @@
       "group": "apps",
       "mark": "rS",
       "color": "#9b1c4a",
-      "description": "Statistics practice for a class."
+      "description": "A statistics calculator for the intro course."
     },
     {
       "id": "vershion",
@@ -82,43 +82,52 @@
       "group": "apps",
       "mark": "vS",
       "color": "#1f6f43",
-      "description": "Versioned assessments (D.A.D)."
+      "description": "Question banks in, printed tests and answer keys out."
+    },
+    {
+      "id": "dad",
+      "name": "D.A.D",
+      "url": "https://dad.lefthanddev.com/",
+      "group": "apps",
+      "mark": "DAD",
+      "color": "#245a7a",
+      "description": "Dynamic Assessment Developer, verSHion’s sibling for building assessments."
     },
     {
       "id": "officecraft",
-      "name": "officecraft",
+      "name": "OfficeCraft",
       "url": "https://officecraft.lefthanddev.com/",
       "group": "apps",
       "mark": "oc",
       "color": "#8a3b12",
-      "description": "Office documents in the browser."
-    },
-    {
-      "id": "4u3d",
-      "name": "4U3D shop",
-      "url": "https://4u3d.lefthanddev.com/",
-      "group": "apps",
-      "mark": "4U",
-      "color": "#3a4a5c",
-      "description": "The 3D print shop."
+      "description": "Documents, spreadsheets, slides and PDFs as tabs in one window."
     },
     {
       "id": "inishial",
-      "name": "inishial",
+      "name": "iniSHial",
       "url": "https://inishial.lefthanddev.com/",
       "group": "apps",
       "mark": "iS",
       "color": "#6b3fa0",
-      "description": "Reading checks for families."
+      "description": "A living syllabus that parents initial section by section."
     },
     {
       "id": "shcode",
-      "name": "shCode",
+      "name": "seSHion",
       "url": "https://shcode.pages.dev/",
       "group": "apps",
-      "mark": "sC",
+      "mark": "sS",
       "color": "#7a4b00",
-      "description": "The CS lab."
+      "description": "A JavaScript classroom with lessons, an editor and autograding."
+    },
+    {
+      "id": "4u3d",
+      "name": "4U3D",
+      "url": "https://4u3d.lefthanddev.com/",
+      "group": "apps",
+      "mark": "4U",
+      "color": "#3a4a5c",
+      "description": "A 3D-printing shop. Opening soon; bespoke pieces and repairs by request."
     }
   ]/*APPS:END*/;
 
@@ -166,7 +175,7 @@
         url: url,
         group: a.group === 'workspace' ? 'workspace' : 'apps',
         mark: chars(mark).slice(0, a.mark ? 3 : 1).join(''),
-        color: COLOR_RE.test(String(a.color)) ? a.color : '#3a4a5c',
+        color: COLOR_RE.test(String(a.color)) ? a.color : colorFor(a.id),
         description: typeof a.description === 'string' ? a.description.slice(0, 140) : ''
       });
     });

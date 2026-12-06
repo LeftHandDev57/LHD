@@ -32,8 +32,9 @@ test('apps.json has the agreed shape and every app is usable', () => {
     ids.add(a.id);
     assert.ok(a.name && a.name.trim(), `${a.id} name`);
     assert.ok(S.httpsUrl(a.url), `${a.id} url must be https`);
-    assert.ok(['apps', 'workspace'].includes(a.group), `${a.id} group`);
-    assert.match(a.color, /^#[0-9a-f]{6}$/i, `${a.id} color`);
+    // Look fields are optional (the launcher's list may not carry them), but must be valid when present.
+    if (a.group !== undefined) assert.ok(['apps', 'workspace'].includes(a.group), `${a.id} group`);
+    if (a.color !== undefined) assert.match(a.color, /^#[0-9a-f]{6}$/i, `${a.id} color`);
   }
   assert.equal(S.cleanApps(data.apps).length, data.apps.length, 'no app is dropped by the switcher');
 });
@@ -43,8 +44,18 @@ test('app tile colours keep white text readable (WCAG AA, 4.5:1)', () => {
     const c = hex.slice(1).match(/../g).map((h) => parseInt(h, 16) / 255).map((v) => (v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4));
     return 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
   };
-  const colours = [...JSON.parse(readFileSync(APPS_JSON, 'utf8')).apps.map((a) => a.color), ...['#4e2a84', '#1d4f91', '#00646e', '#1f6f43', '#7a4b00', '#8a3b12', '#9b1c4a', '#3a4a5c']];
+  const colours = [...JSON.parse(readFileSync(APPS_JSON, 'utf8')).apps.map((a) => a.color).filter(Boolean), ...['#4e2a84', '#1d4f91', '#00646e', '#1f6f43', '#7a4b00', '#8a3b12', '#9b1c4a', '#3a4a5c']];
   for (const c of colours) assert.ok(1.05 / (lum(c) + 0.05) >= 4.5, `${c} is too light for white text`);
+});
+
+test("the launcher's shape (tagline, signInUrl, status, no look fields) works as-is", () => {
+  const text = JSON.stringify({ version: 1, apps: [{ id: 'dad', name: 'D.A.D', tagline: 'Assessments.', url: 'https://dad.example/', signInUrl: 'https://dad.example/', signIn: 'own', status: 'live', privacy: '/privacy#dad' }] });
+  const [copy] = appsFromJson(text);
+  assert.deepEqual(copy, { id: 'dad', name: 'D.A.D', url: 'https://dad.example/', description: 'Assessments.' });
+  const [a] = S.cleanApps([copy]);
+  assert.equal(a.group, 'apps');
+  assert.equal(a.mark, 'D');
+  assert.match(a.color, /^#[0-9a-f]{6}$/);
 });
 
 test('only https app addresses are kept', () => {
@@ -65,7 +76,7 @@ test('only https app addresses are kept', () => {
 
 test('cleanApps fills safe defaults and trims marks', () => {
   const [a] = S.cleanApps([{ id: 'x', name: 'rāSHio', url: 'https://r.example/', color: 'red; background:url(x)', mark: 'ABCDE', group: 'other' }]);
-  assert.equal(a.color, '#3a4a5c');
+  assert.equal(a.color, S.colorFor('x'));
   assert.equal(a.mark, 'ABC');
   assert.equal(a.group, 'apps');
   const [b] = S.cleanApps([{ id: 'y', name: 'ērSH', url: 'https://r.example/' }]);
