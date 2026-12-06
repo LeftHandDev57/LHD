@@ -1,31 +1,45 @@
-# Moving the mail server's name to lefthanddev.com (plan, not done)
+# Mail server name on lefthanddev.com (done 2026-12-06)
 
-Today the Stalwart server for every `@lefthanddev.com` address answers as **smtp.huffpalmer.fyi**:
+lefthanddev.com's mail now goes to **smtp.lefthanddev.com**. Both names point at the same Stalwart server
+(15.204.118.73), so the old name **smtp.huffpalmer.fyi** keeps working for everything that still uses it.
 
-| What | Now |
-|---|---|
-| MX for lefthanddev.com | `10 smtp.huffpalmer.fyi.` |
-| Server address | 15.204.118.73 (the same VPS that the `*.lefthanddev.com` wildcard points at) |
-| Reverse DNS (PTR) of 15.204.118.73 | `smtp.huffpalmer.fyi.` |
-| TLS certificate (ports 443, 465, 993) | CN and SAN `smtp.huffpalmer.fyi` only |
-| SPF | `v=spf1 mx -all` (follows the MX, so it moves with it) |
-| DMARC | `p=reject`, reports to postmaster@lefthanddev.com |
-| Web admin | `https://smtp.huffpalmer.fyi/account/...` |
+## What changed
 
-Target name: **smtp.lefthanddev.com**. smtp.huffpalmer.fyi keeps working until the very last step, so mail never stops.
+| Where | Before | Now |
+|---|---|---|
+| Cloudflare DNS: `smtp.lefthanddev.com` | only via the `*.lefthanddev.com` wildcard | explicit `A 15.204.118.73`, DNS only |
+| MX `lefthanddev.com` | `10 smtp.huffpalmer.fyi` | `10 smtp.lefthanddev.com` |
+| SRV `_imaps`, `_submissions`, `_pop3s`, `_jmap`, `_caldavs`, `_carddavs` | target `smtp.huffpalmer.fyi` | target `smtp.lefthanddev.com` |
+| CNAME `autoconfig`, `autodiscover`, `mta-sts` | `smtp.huffpalmer.fyi` | `smtp.lefthanddev.com` |
+| TXT `_mta-sts` | `id=10392353069950614847` | new id (policy changed) |
+| Stalwart MtaSts `mxHosts` | empty (only the system hostname) | `smtp.lefthanddev.com` and `smtp.huffpalmer.fyi` |
+| Traefik `stalwart-router` and its redirect (`/opt/pangolin/config/traefik/dynamic_config.yml`) | `smtp.huffpalmer.fyi`, `mta-sts.mail.huffpalmer.fyi` | also `smtp.lefthanddev.com`, `mta-sts.lefthanddev.com`, `autoconfig.lefthanddev.com`, `autodiscover.lefthanddev.com`; the Let's Encrypt certificate now covers them |
 
-## Steps, in order (each checked before the next)
+The MTA-STS policy at `https://mta-sts.lefthanddev.com/.well-known/mta-sts.txt` can now actually be fetched (until
+now Traefik answered that name with its default certificate). It is still in **testing** mode, so it never blocks mail.
 
-1. **DNS:** add an explicit `smtp.lefthanddev.com A 15.204.118.73` record, DNS only (grey cloud: mail can't go through Cloudflare's proxy). Today it only resolves through the wildcard. Check it with 1.1.1.1.
-2. **Certificate:** get one certificate that covers both `smtp.lefthanddev.com` and `smtp.huffpalmer.fyi`, from wherever Stalwart or Traefik gets its certificates now (ACME). Check with `openssl s_client` on 443, 465 and 993 that both names are listed.
-3. **Stalwart:** set the server's hostname (SystemSettings `defaultHostname`, and the SMTP greeting) to `smtp.lefthanddev.com`, then reload the settings. Send one message out and one in, and check that it's signed and delivered (DKIM pass, no TLS errors).
-4. **Reverse DNS:** at the VPS provider, change the PTR of 15.204.118.73 to `smtp.lefthanddev.com`. Outgoing mail to Gmail and Outlook checks that the PTR and the greeting match, so steps 3 and 4 should happen close together.
-5. **MX:** change the lefthanddev.com MX to `10 smtp.lefthanddev.com.`. SPF follows automatically. Keep smtp.huffpalmer.fyi's DNS and its name on the certificate so cached MX lookups and existing mail apps keep working.
-6. **Mail apps and links:** move Josh's and Steven's phone or desktop mail apps, and any app passwords, to `smtp.lefthanddev.com` for IMAP and SMTP. Update docs and bookmarks for the web admin.
-7. **Later, optional:** once nothing uses `smtp.huffpalmer.fyi` for a few weeks, drop it from the certificate.
+Ports 465 and 993 already presented Stalwart's `*.lefthanddev.com` certificate, so IMAP and submission by the new
+name worked without changes.
 
-## What needs the owner
+## Not changed, on purpose
 
-- Step 4 is a setting in the VPS provider's panel.
-- Steps 2 and 3 need admin access to the server: a key sent through a private card and shredded after use, never the recovery admin.
-- The unified LeftHandDev login thread also works on Stalwart (SSO). Coordinate with it so the two don't change Stalwart at the same time.
+- **The server's own hostname and greeting stay `smtp.huffpalmer.fyi`.** Stalwart's `defaultHostname` builds its JMAP
+  URLs, OAuth issuer and autodiscovery, so changing it would sign out webmail and app sessions. The SMTP greeting
+  (MtaStageConnect, default connection strategy) also stays, because the server's reverse DNS (PTR) is
+  `smtp.huffpalmer.fyi`, and greeting and PTR should match. The MX name does not have to match either.
+- **Reverse DNS** is set in the OVHcloud US control panel or API, not from the server. Change it together with the
+  greeting if the server should ever greet as smtp.lefthanddev.com.
+- Mail apps already set to smtp.huffpalmer.fyi keep working; new ones discover smtp.lefthanddev.com.
+
+## Checked
+
+- The MX, SRV, CNAME and TXT records seen through 1.1.1.1.
+- TLS on 443, 465 and 993 for smtp.lefthanddev.com; port 25 STARTTLS on the server.
+- A real message to shuff57@lefthanddev.com (sent by the publiSH contact form through Cloudflare) arrived and was
+  forwarded on to Gmail, delivered over TLS (server log, 2026-12-06 02:29 UTC).
+
+## Undo
+
+Point the records back to `smtp.huffpalmer.fyi` (the MX, the six SRV targets, and the three CNAMEs), restore the
+`_mta-sts` id above, set Stalwart MtaSts `mxHosts` back to `{}` and reload, and restore the Traefik file from
+`dynamic_config.yml.bak-smtp-lefthanddev-20261206T021037Z`. Delete the explicit `smtp` A record last.
