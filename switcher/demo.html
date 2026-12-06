@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <!-- As strict as the strictest LeftHandDev page (the login host), so the demo proves the switcher works there. -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'">
+  <meta name="robots" content="noindex">
+  <meta name="color-scheme" content="light dark">
+  <title>App switcher demo | Left Hand Dev</title>
+  <link rel="icon" href="../favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="demo.css">
+  <script src="demo-theme.js"></script>
+</head>
+<body>
+  <header class="bar">
+    <a class="brand" href="https://lefthanddev.com/">Left Hand Dev</a>
+    <span class="app">Demo app</span>
+    <button type="button" class="theme" id="theme" aria-pressed="false">Dark theme</button>
+    <div id="switcher" data-lhd-switcher data-current="bookshelf"
+         data-name="Ada Lovelace" data-email="ada@example.com"
+         data-signin="/signin" data-signout=""></div>
+  </header>
+
+  <main>
+    <h1>App switcher demo</h1>
+    <p>The grid button opens the LeftHandDev apps. The round button opens the account menu.
+      Both work with the keyboard: Tab to a button, Enter to open, arrow keys move between apps, Escape closes.</p>
+
+    <fieldset>
+      <legend>Who the app says is signed in</legend>
+      <label><input type="radio" name="who" value="full" checked> Name and email</label>
+      <label><input type="radio" name="who" value="email"> Email only</label>
+      <label><input type="radio" name="who" value="anon"> Signed in, no details passed</label>
+      <label><input type="radio" name="who" value="out"> Signed out</label>
+    </fieldset>
+
+    <p id="log" role="status" aria-live="polite"></p>
+
+    <h2>Embed</h2>
+<pre><code>&lt;div data-lhd-switcher data-current="bookshelf"
+     data-name="Ada Lovelace" data-email="ada@example.com"
+     data-signout="/logout"&gt;&lt;/div&gt;
+&lt;script src="https://lefthanddev.com/switcher/v1.js" defer&gt;&lt;/script&gt;</code></pre>
+  </main>
+
+  <script src="demo.js" defer></script>
+  <script src="v1.js" defer></script>
+</body>
+</html>

@@ -12,6 +12,7 @@ The front page is static and has no build step. The account signup runs in a sep
 |---|---|
 | `index.html` | The entire page: markup, CSS and the small scripts for the theme toggle, filters and scroll reveals. |
 | `fonts/` | Self-hosted WOFF2 files (Bricolage Grotesque, Caveat, JetBrains Mono). |
+| `switcher/` | The [app switcher](switcher/README.md): `v1.js`, which every app embeds, plus a demo page and tests. |
 | `img/` | WebP screenshots for the project cards. |
 | `favicon*`, `apple-touch-icon.png` | Icons. There are light and dark SVG favicons. |
 | `robots.txt` | Allows everything. |
@@ -72,7 +73,8 @@ connected to Git, so **pushing to `main` does not publish it**. Deploy the commi
 
 ```sh
 dir=$(mktemp -d)
-git archive HEAD ':(exclude)README.md' ':(exclude).gitignore' ':(exclude)signup' ':(exclude)ops' ':(exclude)docs' | tar -x -C "$dir"
+git archive HEAD ':(exclude)README.md' ':(exclude).gitignore' ':(exclude)signup' ':(exclude)ops' ':(exclude)docs' \
+  ':(exclude)switcher/README.md' ':(exclude)switcher/test' ':(exclude)switcher/tools' | tar -x -C "$dir"
 npx wrangler pages deploy "$dir" --project-name lefthanddev --branch main
 ```
 
