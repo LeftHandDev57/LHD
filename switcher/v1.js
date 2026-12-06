@@ -135,8 +135,6 @@
 
   var ACCOUNT_URL = 'https://login.lefthanddev.com/account';
   var ALL_APPS_URL = 'https://lefthanddev.com/apps';
-  var PRIVACY_URL = 'https://lefthanddev.com/privacy';
-  var TERMS_URL = 'https://lefthanddev.com/terms';
   var GROUPS = [['workspace', 'Mail and files'], ['apps', 'Apps']];
   var AVATAR = ['#4e2a84', '#1d4f91', '#00646e', '#1f6f43', '#7a4b00', '#8a3b12', '#9b1c4a', '#3a4a5c'];
   // Used only when an entry has no `group`: mail and files go first.
@@ -262,9 +260,7 @@
     '.who{display:grid;justify-items:center;gap:.35rem;text-align:center;padding:.25rem 0 .75rem}',
     '.who h2{margin:.35rem 0 0;font-size:1.1rem;overflow-wrap:anywhere}',
     '.who p{margin:0;font-size:.9rem;opacity:.8;overflow-wrap:anywhere}',
-    '.manage,.out{display:flex;justify-content:center;align-items:center;width:100%;min-height:2.6rem;margin:.4rem 0 0;padding:.5rem 1rem;border:1px solid rgba(127,127,127,.45);border-radius:999px;background:transparent;font-weight:600;text-decoration:none;cursor:pointer;text-align:center}',
-    '.legal{display:flex;justify-content:center;gap:1rem;margin:.9rem 0 0;font-size:.8rem}',
-    '.legal a{opacity:.8}'
+    '.manage,.out{display:flex;justify-content:center;align-items:center;width:100%;min-height:2.6rem;margin:.4rem 0 0;padding:.5rem 1rem;border:1px solid rgba(127,127,127,.45);border-radius:999px;background:transparent;font-weight:600;text-decoration:none;cursor:pointer;text-align:center}'
   ].join('');
 
   var sheet = null;
@@ -453,8 +449,7 @@
       var panel = el('div', { class: 'panel' }, [
         who,
         el('a', { class: 'manage', href: o.account, text: 'Manage your LeftHandDev account' }),
-        out,
-        el('p', { class: 'legal' }, [el('a', { href: PRIVACY_URL, text: 'Privacy' }), el('a', { href: TERMS_URL, text: 'Terms' })])
+        out
       ]);
       return el('dialog', { id: id + '-acct', 'aria-labelledby': id + '-acct-h' }, [panel]);
     }

@@ -136,3 +136,8 @@ test('the script adds no <style> element or style attribute on the main path', (
   assert.doesNotMatch(source, /innerHTML|insertAdjacentHTML|document\.write/);
   assert.match(source, /adoptedStyleSheets/);
 });
+
+test('no links to pages that are not published yet', () => {
+  // /privacy and /terms are held for the owner's review; nothing live may link to them.
+  assert.doesNotMatch(source, /lefthanddev\.com\/(privacy|terms)/);
+});
