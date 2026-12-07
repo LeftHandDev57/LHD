@@ -124,7 +124,7 @@ export function aboutPage() {
           <p>Each app started as a real problem in a real classroom: a statistics class that needed a calculator students could actually use, a reading assignment that needed a textbook students would actually read, a stack of tests that needed shuffled versions and an answer key.</p>
           <h2 id="for">Who it is for</h2>
           <p>The apps are for teachers and their students. Teachers create classes, write tests, publish a syllabus and see their students&#8217; progress. Students read, practise, calculate and write code, usually in the browser with nothing to install.</p>
-          <p>Students do not need a LeftHandDev account. In the classroom apps they join their class with the code their teacher gives them.</p>
+          <p>Students join their teacher&#8217;s class with a class code.</p>
           <h2 id="account">One account</h2>
           <p>A LeftHandDev account signs a person in to every app that offers &#8220;Sign in with LeftHandDev&#8221;, and to LeftHandDev Mail and LeftHandCloud. Accounts are for people 13 and older. You can <a href="/signup">create an account</a>, and manage your name, password and passkeys on your <a href="https://login.lefthanddev.com/account">account page</a>.</p>
           <h2 id="apps">The apps</h2>
