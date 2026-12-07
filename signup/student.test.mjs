@@ -505,9 +505,9 @@ test('the confirm endpoint verifies student rows only, and says the same thing a
     assert.equal(puts(), before, label);
     app.db.prepare('DELETE FROM signups WHERE confirm_hash = ?').run(sha(code));
   };
-  const insert = (code, extra) => app.db.prepare(`INSERT INTO signups (id, token_hash, name, recovery_email, expires_at, kind, source, return_path, student, confirm_hash, rauthy_id)
-    VALUES (?, ?, ?, ?, ?, 'personal', 'bookshelf', '/tutor', ?, ?, ?)`).run(
-    'row-' + code.slice(0, 6), 'x' + code, 'kid@example.com', 'kid@example.com', extra.expires ?? Date.now() + 100000, extra.student ?? 1, sha(code), extra.rauthy ?? user.id);
+  const insert = (code, extra) => app.db.prepare(`INSERT INTO signups (id, token_hash, name, recovery_email, expires_at, kind, source, return_path, student, confirm_hash, rauthy_id, completed_at)
+    VALUES (?, ?, ?, ?, ?, 'personal', 'bookshelf', '/tutor', ?, ?, ?, ${Date.now()})`).run(
+    'row-' + code.slice(0, 6), 'x' + code, 'kid@example.com', 'kid@example.com', extra.expires ?? Date.now() + 100000, extra.student ?? 1, sha(code), Object.hasOwn(extra, 'rauthy') ? extra.rauthy : user.id);
   await refuse('not a student row', code => insert(code, { student: 0 }));
   await refuse('expired row', code => insert(code, { expires: 1 }));
   await refuse('no account on the row', code => insert(code, { rauthy: null }));
