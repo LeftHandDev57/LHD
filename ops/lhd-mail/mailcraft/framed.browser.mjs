@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
-import { switcherMarkup, loadConfig } from './lib.mjs';
+import { switcherMarkup, loadConfig, addNonce } from './lib.mjs';
 
 function skip(why) { console.log(`framed.browser: SKIPPED (${why})`); process.exit(0); }
 let chromium;
@@ -20,7 +20,9 @@ const config = loadConfig({
 });
 const NONCE = 'testnonce123';
 const { placeholder } = switcherMarkup(config, NONCE, 'ada@lefthanddev.com');
-const mailPage = `<!doctype html><html><head><meta charset="utf-8"></head><body><header><nav><a href="/">Mail</a>${placeholder}</nav></header><main>inbox</main></body></html>`;
+// Built like server.mjs mailPage(): the header with the placeholder plus an un-nonced inline script, then
+// addNonce over the whole page (a second nonce on the snippet made Chrome block it, 2026-12-07).
+const mailPage = addNonce(`<!doctype html><html><head><meta charset="utf-8"></head><body><header><nav><a href="/">Mail</a>${placeholder}</nav></header><script>window.__accountLoaded = true;</script><main>inbox</main></body></html>`, NONCE);
 
 const mail = createServer((req, res) => {
   res.writeHead(200, { 'content-type': 'text/html', 'content-security-policy': `default-src 'none'; script-src 'nonce-${NONCE}' 'strict-dynamic'; frame-ancestors *` });
@@ -45,6 +47,7 @@ try {
   await frame.waitForSelector('main');
   assert.equal(await frame.locator('[data-lhd-switcher]').count(), 0, 'framed, mail drops its switcher');
   assert.equal(await frame.locator('nav a').count(), 1, 'the rest of the header is untouched');
+  assert.equal(await frame.evaluate(() => window.__accountLoaded), true, 'the page\'s own inline script still runs');
   assert.deepEqual(violations, [], 'the snippet runs under the nonce CSP');
   console.log('framed.browser: ok - kept on its own, removed when framed, no CSP violations');
 } finally {
