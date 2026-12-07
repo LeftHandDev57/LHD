@@ -5,7 +5,7 @@ import { createServer } from 'node:http';
 import { join } from 'node:path';
 import * as oidc from 'openid-client';
 import {
-  MAX_APP_PASSWORDS, addNonce, cleanCredentialId, cleanDescription, confirmMailbox, decorateUpstream, escapeHtml, loadConfig, securityHeaders,
+  MAX_APP_PASSWORDS, addNonce, cleanCredentialId, denialReason, cleanDescription, confirmMailbox, decorateUpstream, escapeHtml, loadConfig, securityHeaders,
   switcherMarkup,
 } from './lib.mjs';
 
@@ -48,7 +48,7 @@ async function jmapSession(token) {
     redirect: 'error',
     signal: AbortSignal.timeout(8000),
   });
-  if (!response.ok) throw new Error('Mailbox unavailable.');
+  if (!response.ok) throw Object.assign(new Error('Mailbox unavailable.'), { reason: 'mailbox-session-failed', status: response.status });
   return response.json();
 }
 
@@ -423,7 +423,7 @@ const server = createServer(async (req, res) => {
           pkceCodeVerifier: login.verifier, expectedState: login.state, expectedNonce: login.nonce,
         });
         const claim = tokens.claims();
-        if (!claim?.sub) throw new Error('Missing Rauthy subject.');
+        if (!claim?.sub) throw Object.assign(new Error('Missing Rauthy subject.'), { reason: 'no-subject-claim' });
         const email = await mailboxFor(config, tokens.access_token, claim.sub);
         const newSession = { email, subject: claim.sub, binding: id(), expires: Date.now() + sessionLifetime * 1000 };
         saveToken(newSession, tokens);
@@ -432,7 +432,7 @@ const server = createServer(async (req, res) => {
         res.setHeader('Set-Cookie', [cookie(loginCookie, '', 0), cookie(sessionCookie, newId, sessionLifetime)]);
         return login.popup ? popupDone(res) : redirect(res, '/?empty');
       } catch (error) {
-        console.warn('Mail sign-in denied', error.code ?? error.name);
+        console.warn('Mail sign-in denied', denialReason(error));
         return landing(res, 403, 'This LeftHandDev account has no mailbox. If you already have one, try signing in again.');
       }
     }

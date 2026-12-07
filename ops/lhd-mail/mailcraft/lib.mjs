@@ -87,11 +87,17 @@ function escapeRegExp(value) {
 
 // The gate that must pass BEFORE any JMAP call: Stalwart creates a mailbox just in time for any
 // accepted token whose address is on one of its local domains, and it never checks email_verified.
-export function profileAllowed(config, profile) {
+// Which part of the profile gate fails, as a fixed word for the log (never the address itself), or null.
+export function profileProblem(config, profile) {
   const address = new RegExp('^[a-z0-9]+(?:[.-][a-z0-9]+)*@' + escapeRegExp(config.domain) + '$');
-  return profile?.email_verified === true &&
-    typeof profile.email === 'string' && address.test(profile.email) &&
-    Array.isArray(profile.groups) && profile.groups.includes(config.group);
+  if (profile?.email_verified !== true) return 'email-not-verified';
+  if (typeof profile.email !== 'string' || !address.test(profile.email)) return 'address-not-on-mail-domain';
+  if (!Array.isArray(profile.groups) || !profile.groups.includes(config.group)) return 'not-in-mail-group';
+  return null;
+}
+
+export function profileAllowed(config, profile) {
+  return profileProblem(config, profile) === null;
 }
 
 export function sendingAllowed(config, email) {
@@ -100,15 +106,20 @@ export function sendingAllowed(config, email) {
 
 export async function confirmMailbox(config, deps, token, subject) {
   const profile = await deps.userInfo(token, subject);
-  if (!profileAllowed(config, profile)) {
-    throw new Error('Mail membership is required.');
+  const problem = profileProblem(config, profile);
+  if (problem) {
+    throw Object.assign(new Error('Mail membership is required.'), { reason: problem });
   }
   const mailbox = await deps.jmapSession(token);
   const mailId = mailbox?.primaryAccounts?.['urn:ietf:params:jmap:mail'];
   const account = mailbox?.accounts?.[mailId];
-  if (mailbox?.username !== profile.email || !account?.isPersonal || account.isReadOnly ||
-      (account.accountCapabilities?.['urn:ietf:params:jmap:submission'] && !sendingAllowed(config, profile.email))) {
-    throw new Error('A provisioned mailbox with approved capabilities is required.');
+  const mailboxProblem = mailbox?.username !== profile.email ? 'mailbox-address-mismatch'
+    : !account?.isPersonal ? 'mailbox-not-personal'
+    : account.isReadOnly ? 'mailbox-read-only'
+    : account.accountCapabilities?.['urn:ietf:params:jmap:submission'] && !sendingAllowed(config, profile.email) ? 'sending-not-approved'
+    : null;
+  if (mailboxProblem) {
+    throw Object.assign(new Error('A provisioned mailbox with approved capabilities is required.'), { reason: mailboxProblem });
   }
   return profile.email;
 }
@@ -166,4 +177,14 @@ export function decorateUpstream(markup, rawWasmSize) {
 // spec then treats it as "not nonceable", so the browser refuses to run it.
 export function addNonce(markup, nonce) {
   return markup.replace(/<script(?=[\s>])(?![^>]*\snonce=)/g, `<script nonce="${nonce}"`);
+}
+
+// A short, safe description of why a sign-in was refused, for the server log: our own fixed reason words,
+// the OAuth library's error code and OAuth error word, and an HTTP status. Free text (which could carry an
+// address or token detail) is never included.
+export function denialReason(error) {
+  const word = value => (typeof value === 'string' && /^[\w.:-]{1,64}$/.test(value) ? value : null);
+  const status = Number.isInteger(error?.status) ? `http-${error.status}` : null;
+  const parts = [word(error?.reason), word(error?.code), word(error?.error), status].filter(Boolean);
+  return parts.length ? parts.join(' ') : (word(error?.name) ?? 'Error');
 }

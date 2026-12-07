@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   cleanCredentialId, cleanDescription, confirmMailbox, decorateUpstream, loadConfig, profileAllowed, securityHeaders, switcherMarkup,
-  FRAMED_REMOVE, addNonce,
+  FRAMED_REMOVE, addNonce, denialReason, profileProblem,
 } from './lib.mjs';
 
 const env = {
@@ -159,4 +159,26 @@ test('every script gets the page nonce exactly once (a duplicate nonce makes the
   assert.match(out, /<script nonce="N" type="module">/);
   assert.match(out, /<script nonce="N">if \(window\.top !== window\.self\)/);
   assert.match(out, /<scripted-not-a-tag>/);
+});
+
+test('a refused sign-in names the failing check, never the address or free text', async () => {
+  assert.equal(profileProblem(config, member), null);
+  assert.equal(profileProblem(config, { ...member, email_verified: false }), 'email-not-verified');
+  assert.equal(profileProblem(config, { ...member, email: 'svc@rashio.app' }), 'address-not-on-mail-domain');
+  assert.equal(profileProblem(config, { ...member, groups: ['mail-users-pilot'] }), 'not-in-mail-group');
+  const refused = async (profile, session) => {
+    try { await confirmMailbox(config, { userInfo: async () => profile, jmapSession: async () => session }, 't', 's'); }
+    catch (error) { return denialReason(error); }
+    return 'allowed';
+  };
+  assert.equal(await refused({ ...member, groups: [] }, mailbox()), 'not-in-mail-group');
+  assert.equal(await refused(member, mailbox('bob@lefthanddev.com')), 'mailbox-address-mismatch');
+  const readOnly = mailbox(); readOnly.accounts.a.isReadOnly = true;
+  assert.equal(await refused(member, readOnly), 'mailbox-read-only');
+  const listed = loadConfig({ ...env, MAIL_SENDING_ACCOUNTS: 'zed@lefthanddev.com' });
+  const sender = mailbox('ada@lefthanddev.com', { 'urn:ietf:params:jmap:submission': {} });
+  assert.equal(await (async () => { try { await confirmMailbox(listed, { userInfo: async () => member, jmapSession: async () => sender }, 't', 's'); } catch (e) { return denialReason(e); } })(), 'sending-not-approved');
+  assert.equal(denialReason(Object.assign(new Error('x'), { code: 'OAUTH_RESPONSE_BODY_ERROR', error: 'invalid_grant', status: 400 })), 'OAUTH_RESPONSE_BODY_ERROR invalid_grant http-400');
+  assert.equal(denialReason(Object.assign(new Error('ada@lefthanddev.com is bad'), { error: 'ada@lefthanddev.com token=abc def' })), 'Error');
+  assert.doesNotMatch(denialReason({ reason: 'ada@lefthanddev.com', code: 'a b' }), /@|\s/);
 });
