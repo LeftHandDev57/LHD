@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   cleanCredentialId, cleanDescription, confirmMailbox, decorateUpstream, loadConfig, profileAllowed, securityHeaders, switcherMarkup,
+  FRAMED_REMOVE,
 } from './lib.mjs';
 
 const env = {
@@ -135,6 +136,8 @@ test('the app switcher is only loaded as a pinned release with its hash', () => 
   const { tag, placeholder } = switcherMarkup(pinned, 'n0nce', 'ada@lefthanddev.com');
   assert.match(tag, /^<script nonce="n0nce" src="https:\/\/lefthanddev\.com\/switcher\/v1\.2\.0\.js" integrity="sha384-A{64}" crossorigin="anonymous" defer><\/script>$/);
   assert.match(placeholder, /data-lhd-switcher data-current="mail" data-email="ada@lefthanddev\.com" data-signout/);
+  // Inside the Drive's Mail tab (a frame) mail drops its own switcher; the nonce lets the snippet run.
+  assert.ok(placeholder.endsWith(`<script nonce="n0nce">${FRAMED_REMOVE}</script>`), 'framed-removal snippet follows the placeholder');
   for (const src of ['https://lefthanddev.com/switcher/v1.js', 'https://lefthanddev.com/switcher/latest.js', 'http://lefthanddev.com/switcher/v1.2.0.js',
                      'https://evil.example/switcher/v1.2.0.js', 'https://lefthanddev.com/switcher/v1.2.0.js?x']) {
     assert.throws(() => loadConfig({ ...env, MAIL_SWITCHER_SRC: src, MAIL_SWITCHER_INTEGRITY: hash }), /pinned release/, src);

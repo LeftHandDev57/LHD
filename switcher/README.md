@@ -26,6 +26,7 @@ header). All options are optional:
 | `data-signout` | Present means show "Sign out". See below. |
 | `data-show` | `apps` or `account` shows only one of the two buttons. |
 | `data-account` | Another `https:` account page, for staging. |
+| `data-icon` | `lhd` draws the LeftHandDev hand mark on the apps button instead of the 9-dot grid, for hosts that already have a grid of their own (LeftHandCloud). Same label. From v1.3.0. |
 
 Changing `data-name` or `data-email` later (after the app loads its user) updates
 the menu. Placeholders that a framework adds later are mounted automatically.

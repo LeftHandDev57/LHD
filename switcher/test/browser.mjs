@@ -218,6 +218,22 @@ try {
     await context.close();
   });
 
+  await check('data-icon="lhd" draws the hand mark on the apps button, same label; default stays 9 dots', async () => {
+    const { context, page } = await openDemo();
+    assert.equal(await appsBtn(page).locator('svg circle').count(), 9, 'default is the grid');
+    await page.evaluate(() => document.getElementById('switcher').setAttribute('data-icon', 'lhd'));
+    await page.waitForTimeout(50);
+    assert.equal(await appsBtn(page).locator('svg circle').count(), 0);
+    assert.equal(await appsBtn(page).locator('svg path').count(), 1);
+    assert.equal(await appsBtn(page).getAttribute('aria-label'), 'LeftHandDev apps');
+    const box = await appsBtn(page).boundingBox();
+    assert.ok(box.width <= 41 && box.height <= 41, `button stays its usual size: ${JSON.stringify(box)}`);
+    await appsBtn(page).click();
+    assert.match(await openDialog(page), /-apps$/);
+    if (SHOTS) await settle(page), await page.screenshot({ path: `${SHOTS}/desktop-light-lhd-icon.png` });
+    await context.close();
+  });
+
   await check('an unhandled sign-out goes to data-signout', async () => {
     const { context, page } = await openDemo();
     await page.evaluate(() => {

@@ -36,11 +36,18 @@ function switcherSettings(env) {
   return { src, integrity };
 }
 
+// Runs right after the placeholder: inside any frame, remove it (window.top differs; comparing them is
+// allowed across origins). Exported for tests.
+export const FRAMED_REMOVE = "if (window.top !== window.self) { var s = document.currentScript, p = s && s.previousElementSibling; if (p && p.hasAttribute('data-lhd-switcher')) p.remove(); }";
+
 export function switcherMarkup(config, nonce, email) {
   if (!config.switcher) return { tag: '', placeholder: '' };
   return {
     tag: `<script nonce="${nonce}" src="${escapeHtml(config.switcher.src)}" integrity="${escapeHtml(config.switcher.integrity)}" crossorigin="anonymous" defer></script>`,
-    placeholder: `<div data-lhd-switcher data-current="mail" data-email="${escapeHtml(email)}" data-signout></div>`,
+    // When mail runs inside LeftHandCloud's Mail tab (an iframe), the Drive's top bar already has the
+    // LeftHandDev switcher, so mail removes its own before the switcher script mounts it.
+    placeholder: `<div data-lhd-switcher data-current="mail" data-email="${escapeHtml(email)}" data-signout></div>`
+      + `<script nonce="${nonce}">${FRAMED_REMOVE}</script>`,
   };
 }
 

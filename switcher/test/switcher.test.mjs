@@ -155,3 +155,12 @@ test('pinned releases are immutable: each file matches its recorded sha384', asy
   const listed = new Set(Object.values(data.releases).map((r) => r.file));
   for (const f of readdirSync(DIR).filter((f) => /^v1\.\d+\.\d+\.js$/.test(f))) assert.ok(listed.has(f), `${f} is not in integrity.json`);
 });
+
+test('data-icon: "lhd" opts in to the hand mark; anything else keeps the grid', () => {
+  assert.equal(S.readOptions(attrs({}), BASE).icon, 'grid');
+  assert.equal(S.readOptions(attrs({ 'data-icon': 'lhd' }), BASE).icon, 'lhd');
+  for (const v of ['', 'LHD', 'javascript:alert(1)', 'https://x.example/i.svg']) {
+    assert.equal(S.readOptions(attrs({ 'data-icon': v }), BASE).icon, 'grid', v);
+  }
+});
+
