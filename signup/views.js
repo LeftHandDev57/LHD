@@ -105,7 +105,7 @@ ${kind === 'branded' ? `<label for="name">Choose your address</label>
 <label class="check" for="age13"><input id="age13" name="age13" type="checkbox" value="1" required><span>I&#8217;m 13 or older. Younger students join through their teacher with a class code.</span></label>
 ${options.turnstileSiteKey ? `<div class="cf-turnstile" data-sitekey="${escapeHtml(options.turnstileSiteKey)}" data-theme="auto"></div>
 <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>` : ''}
-${options.student ? '<small>You’ll choose your password on the next screen. We’ll email this address a link to confirm it later; you can sign in before then. Accounts that are never confirmed are removed after 14 days.</small>' : ''}
+${options.student ? '<small>You’ll choose your password on the next screen. We’ll email this address a link to confirm it later by choosing a new password; you can sign in before then. Accounts that are never confirmed are removed after 14 days.</small>' : ''}
 <button>${options.student ? 'Create account' : 'Send verification email'}</button></form>
 ${rashioSignupAlternative(source, options)}`, error ? 400 : 200, true, { turnstile: Boolean(options.turnstileSiteKey) });
     // After the form, the browser goes straight to the set-password page on the login host.

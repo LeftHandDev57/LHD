@@ -14,6 +14,7 @@
 import { activationToken, reserveActivation } from './activation-relay.js';
 import { continuation } from './destination.js';
 import { AddressUnavailable, assertRauthyAddressAvailable, rauthy } from './provision.js';
+import { recoveryEnabled } from './recovery.js';
 import { hex, readForm, sha256 } from './request.js';
 import { escapeHtml, page } from './views.js';
 
@@ -244,7 +245,7 @@ async function sendConfirmation(env, signup) {
       from: { email: 'auth@lefthanddev.com', name: 'LeftHandDev' },
       to: signup.recovery_email,
       subject: 'Confirm your recovery email',
-      text: `Confirm the recovery email for your LeftHandDev account (${signup.recovery_email}):\n\n${env.SITE_ORIGIN}${confirmPath}#${code}\n\nConfirmation code: ${code}\n\nYou can already sign in; this only confirms that the address is yours. The link works for 14 days.\n\nIf you didn’t create this account, do not confirm it. Use “Forgot password?” instead: ${env.SITE_ORIGIN}/signup/forgot`,
+      text: `Confirm the recovery email for your LeftHandDev account (${signup.recovery_email}).\n\nTo confirm it you will choose a new password, which replaces the password you set when you signed up. Open this link and press the button; we will then email you a password reset link:\n\n${env.SITE_ORIGIN}${confirmPath}#${code}\n\nConfirmation code: ${code}\n\nYou can already sign in with the password you set. The link works for 14 days.\n\nIf you didn’t create this account, ignore this email or use “Forgot password?” instead: ${env.SITE_ORIGIN}/signup/forgot`,
     });
   } catch (error) {
     // Never blocks sign-in: the account simply stays unconfirmed and expires.
@@ -265,50 +266,106 @@ export async function handleStudentSetup(request, env) {
   }
 }
 
-// ---- confirm the recovery email --------------------------------------------------------------------------
+// ---- confirm the recovery email -------------------------------------------------------------------------
+//
+// A click on the mail never verifies anything. The link opens a page that asks Rauthy for its ordinary
+// password-reset email (the same request as "Forgot password?"); only choosing a NEW password on that reset page
+// proves the mailbox, replaces the password set at sign-up, and goes through studentRecovered() below, which
+// verifies the email, clears the 14-day expiry and turns the account on. Rauthy offers the Worker no way to start
+// a reset itself (no admin route, the admin update ignores passwords, and the request needs a proof of work).
 
 const confirmUnavailable = (status = 410) => page('Confirmation link unavailable',
   '<p>This link has expired or was already used. You can still sign in. If you didn’t create a LeftHandDev account, you can ignore it.</p>', status);
 
 const confirmScript = `
+const form = document.getElementById('confirm');
+const status = document.getElementById('confirm-status');
 const code = location.hash.slice(1);
 if (/^[a-f0-9]{64}$/.test(code)) {
-  document.getElementById('code').value = code;
+  form.elements.code.value = code;
   history.replaceState(null, '', location.pathname);
 }
+const hash = new TextEncoder();
+const post = (path, body) => fetch(path, {method: 'POST', body});
+async function solve(challenge) {
+  const difficulty = Number(challenge.split(':')[1]);
+  if (!/^1:\\d{2}:\\d+:/.test(challenge) || difficulty < 10 || difficulty > 22) throw new Error();
+  const until = Date.now() + 25000;
+  const bytes = Math.floor(difficulty / 8);
+  const bits = difficulty % 8;
+  for (let counter = 0; Date.now() < until; counter += 64) {
+    const batch = Array.from({length: 64}, (_, i) => challenge + (counter + i));
+    const digests = await Promise.all(batch.map(value => crypto.subtle.digest('SHA-256', hash.encode(value))));
+    const match = digests.findIndex(digest => {
+      const data = new Uint8Array(digest);
+      return data.slice(0, bytes).every(byte => byte === 0) && (bits === 0 || data[bytes] >> (8 - bits) === 0);
+    });
+    if (match >= 0) return batch[match];
+  }
+  throw new Error();
+}
+form.addEventListener('submit', async event => {
+  event.preventDefault();
+  const button = form.querySelector('button');
+  button.disabled = true;
+  status.textContent = 'Sending the password reset email…';
+  try {
+    const challenge = await post('/signup/forgot/challenge');
+    if (!challenge.ok) throw new Error();
+    const pow = await solve(await challenge.text());
+    const result = await post('/signup/confirm', new URLSearchParams({code: form.elements.code.value, pow}));
+    document.open();
+    document.write(await result.text());
+    document.close();
+  } catch {
+    status.textContent = 'The request could not be completed. Wait a moment and try again.';
+    button.disabled = false;
+  }
+});
 `;
 
-const confirmPage = () => page('Confirm your recovery email', `
-<p>Press the button to confirm this email address for your LeftHandDev account.</p>
-<p>Only confirm if you created this account yourself. If you didn’t, don’t press it; use <a href="/signup/forgot">Forgot password?</a> instead.</p>
-<form action="${confirmPath}" method="post">
+const confirmPage = () => {
+  const view = page('Confirm your recovery email', `
+<p>To confirm this email address for your LeftHandDev account, you will choose a new password. It replaces the password you set when you signed up.</p>
+<p>Press the button and we’ll email a password reset link to this address. Choosing the new password is what confirms the address.</p>
+<p>Only continue if you created this account yourself. If you didn’t, leave this page; use <a href="/signup/forgot">Forgot password?</a> instead.</p>
+<form id="confirm" action="${confirmPath}" method="post">
 <label for="code">Confirmation code</label>
 <input id="code" name="code" required minlength="64" maxlength="64" pattern="[a-f0-9]{64}" spellcheck="false" autocapitalize="none" autocomplete="off">
-<button>Confirm email</button></form>
+<button>Send the password reset email</button></form>
+<p id="confirm-status" role="status"></p>
+<noscript>Enable JavaScript to send the password reset email.</noscript>
 <script src="${confirmPath}.js" defer></script>`);
+  view.headers.set('Content-Security-Policy', view.headers.get('Content-Security-Policy') + "; connect-src 'self'");
+  return view;
+};
+
+const resetSent = () => page('Check your inbox',
+  '<p>If this link is valid, we sent a password reset email to this address. Open it and choose a new password. Choosing it confirms your recovery email.</p>');
 
 async function confirmPost(env, request) {
   const fields = await readForm(request);
   const code = (fields?.get('code') ?? '').trim();
+  const pow = fields?.get('pow') ?? '';
   if (!/^[a-f0-9]{64}$/.test(code)) return confirmUnavailable();
-  const now = Date.now();
   const signup = await env.SIGNUPS.prepare(
     'SELECT * FROM signups WHERE confirm_hash = ? AND student = 1 AND confirmed_at IS NULL AND expires_at >= ?',
-  ).bind(await sha256(code), now).first();
+  ).bind(await sha256(code), Date.now()).first();
   if (!signup?.rauthy_id || !signup.completed_at) return confirmUnavailable();
-  const claimed = await env.SIGNUPS.prepare(
-    'UPDATE signups SET confirmed_at = ? WHERE id = ? AND student = 1 AND confirmed_at IS NULL AND expires_at >= ?',
-  ).bind(now, signup.id, now).run();
-  if (!claimed.meta.changes) return confirmUnavailable();
-  try {
-    await withRetries(() => rewriteUser(env, signup.rauthy_id, { verified: true, clearExpiry: true, expectEmail: signup.recovery_email }), 2);
-  } catch (error) {
-    await env.SIGNUPS.prepare('UPDATE signups SET confirmed_at = NULL WHERE id = ?').bind(signup.id).run();
-    if (error instanceof MismatchedAccount) return confirmUnavailable();
-    console.error('Confirmation needs attention', signup.id, error?.message ?? error?.name);
-    return page('Confirmation is temporarily unavailable', '<p>We couldn’t confirm your email just now. Open the link again in a moment.</p>', 503);
-  }
-  return page('Email confirmed', '<p>Thanks. Your recovery email is confirmed and your account no longer expires.</p>');
+  if (!recoveryEnabled(env)) return page('Confirmation is temporarily unavailable', '<p>Try again in a moment.</p>', 503);
+  if (pow.length > 512 || !/^1:\d{2}:/.test(pow)) return page('Confirmation is temporarily unavailable', '<p>The request could not be completed. Open the link again and try once more.</p>', 400);
+  const ip = request.headers.get('CF-Connecting-IP') ?? 'unknown';
+  const [visitor, recipient] = await Promise.all([
+    env.SIGNUP_LIMIT.limit({ key: 'confirm-request:' + ip }),
+    env.RECOVERY_LIMIT.limit({ key: 'confirm:' + await sha256(signup.recovery_email) }),
+  ]);
+  if (!visitor.success || !recipient.success) return page('Too many requests', '<p>Wait a minute and open the link again.</p>', 429);
+  const upstream = await fetch(env.RAUTHY_URL + '/users/request_reset', {
+    method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(8000),
+    headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: signup.recovery_email, pow }),
+  });
+  if (upstream.status >= 500) return page('Confirmation is temporarily unavailable', '<p>Try again in a moment.</p>', 503);
+  return resetSent();
 }
 
 export async function handleStudentConfirm(request, env, url) {
@@ -323,14 +380,16 @@ export async function handleStudentConfirm(request, env, url) {
   try {
     return await confirmPost(env, request);
   } catch {
-    return page('Confirmation is temporarily unavailable', '<p>We couldn’t confirm your email just now. Open the link again in a moment.</p>', 503);
+    return page('Confirmation is temporarily unavailable', '<p>Try again in a moment.</p>', 503);
   }
 }
 
 // ---- the real owner reclaims the address with "Forgot password" -----------------------------------------
 
-// A reset link only reaches the real inbox, so finishing one proves the mailbox: clear the expiry on a student
-// account that was never confirmed. Never throws and never changes the response; harmless when nothing matches.
+// Finishing a password reset proves the mailbox (the link only reaches the real inbox) and replaces the password.
+// This is the one place an unconfirmed student account becomes verified, whether the owner started from "Forgot
+// password?" or from the confirm mail: verify, clear the expiry, turn the account on. Never throws and never
+// changes the response; harmless when nothing matches.
 export async function studentRecovered(env, userId) {
   let signup;
   try {

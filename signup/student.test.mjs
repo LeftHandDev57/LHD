@@ -10,6 +10,8 @@ const issuer = 'https://login.example';
 const migration = name => readFileSync(new URL('./migrations/' + name, import.meta.url), 'utf8');
 const sha = text => createHash('sha256').update(text).digest('hex');
 const DAY = 24 * 60 * 60;
+const POW = '1:19:1600000000:proof:0';
+const RECOVERY = { LHD_PASSWORD_RECOVERY: '1' };
 
 // A fake Rauthy that behaves the way Rauthy 0.37.2 measured in the lab:
 // the reset-token PUT sets email_verified=true (even though the account was created unverified),
@@ -23,7 +25,7 @@ function environment(t, overrides = {}) {
   const mail = [];
   const state = {
     users: new Map(), resets: new Map(), reservations: new Map(), receipts: new Map(), events: [], rauthyMail: [],
-    created: [], jmap: 0, relayDown: false, createFails: false, failUserPut: false, resetCalls: 0, serial: 0,
+    created: [], resetRequests: [], jmap: 0, relayDown: false, createFails: false, failUserPut: false, resetCalls: 0, serial: 0,
   };
   const cookies = new Map();
   t.mock.method(globalThis, 'fetch', async (url, request = {}) => {
@@ -46,6 +48,13 @@ function environment(t, overrides = {}) {
     const path = url.slice((issuer + '/auth/v1').length);
     const byId = id => state.users.get(id);
     let match;
+    if (path === '/users/request_reset' && method === 'POST') {
+      const body = JSON.parse(request.body);
+      state.resetRequests.push(body);
+      const found = [...state.users.values()].find(user => user.email === body.email);
+      if (found) state.resets.set(found.id, ('rst' + (++state.serial)).padEnd(64, 'x'));
+      return new Response(null, { status: 200 }); // Rauthy mails the link; the answer never says whether the account exists
+    }
     if ((match = /^\/users\/email\/(.+)$/.exec(path)) && method === 'GET') {
       const address = decodeURIComponent(match[1]);
       const found = [...state.users.values()].find(user => user.email === address);
@@ -105,6 +114,7 @@ function environment(t, overrides = {}) {
       state.resets.delete(match[1]);
       state.events.push('reset-put');
       state.enabledAtReset = byId(match[1]).enabled;
+      byId(match[1]).password = body.password;
       byId(match[1]).email_verified = true; // what Rauthy 0.37.2 really does (and it leaves a disabled account disabled)
       state.passwords = (state.passwords ?? 0) + 1;
       return new Response(null, { status: 202 });
@@ -147,7 +157,16 @@ function environment(t, overrides = {}) {
   }), env);
   const confirmCode = () => /\/signup\/confirm#([a-f0-9]{64})/.exec(mail.at(-1).text)[1];
   const rows = () => db.prepare('SELECT * FROM signups ORDER BY rowid').all();
-  return { codeFrom, confirmCode, db, env, get, mail, post, rows, setup, signupStudent, state, studentFields };
+  // The owner opens the reset email Rauthy sent and chooses a password on the reset page (the Forgot-password path).
+  const recover = async (userId, password) => {
+    const token = state.resets.get(userId);
+    const begin = await setup({ action: 'reset-begin', user: userId, token });
+    const csrf = /name="csrf" value="([^"]+)"/.exec(await begin.text())[1];
+    const cookie = begin.headers.getSetCookie()[0].split(';')[0];
+    return worker.fetch(new Request(issuer + '/signup/setup', { method: 'POST', headers: { Origin: issuer, 'Content-Type': 'application/json', Cookie: cookie },
+      body: JSON.stringify({ action: 'reset-password', user: userId, token, csrf, password, confirm: password }) }), env);
+  };
+  return { codeFrom, confirmCode, db, env, get, mail, post, recover, rows, setup, signupStudent, state, studentFields };
 }
 
 // Run the whole student path to the end: sign up, open the password page, set the password.
@@ -359,9 +378,9 @@ test('setting the password leaves email_verified FALSE, keeps the expiry, then r
   assert.deepEqual(message.from, { email: 'auth@lefthanddev.com', name: 'LeftHandDev' });
   assert.equal(message.to, 'kid@example.com');
   assert.equal(message.subject, 'Confirm your recovery email');
-  assert.match(message.text, /^Confirm the recovery email for your LeftHandDev account \(kid@example\.com\):\n\nhttps:\/\/lefthanddev\.com\/signup\/confirm#[a-f0-9]{64}\n\nConfirmation code: [a-f0-9]{64}\n\n/);
-  assert.match(message.text, /You can already sign in; this only confirms that the address is yours\. The link works for 14 days\./);
-  assert.match(message.text, /If you didn’t create this account, do not confirm it\. Use “Forgot password\?” instead: https:\/\/lefthanddev\.com\/signup\/forgot/);
+  assert.match(message.text, /^Confirm the recovery email for your LeftHandDev account \(kid@example\.com\)\.\n\nTo confirm it you will choose a new password, which replaces the password you set when you signed up\. Open this link and press the button; we will then email you a password reset link:\n\nhttps:\/\/lefthanddev\.com\/signup\/confirm#[a-f0-9]{64}\n\nConfirmation code: [a-f0-9]{64}\n\n/);
+  assert.match(message.text, /You can already sign in with the password you set\. The link works for 14 days\./);
+  assert.match(message.text, /If you didn’t create this account, ignore this email or use “Forgot password\?” instead: https:\/\/lefthanddev\.com\/signup\/forgot/);
   assert.equal(row.confirm_hash, sha(app.confirmCode()));
   assert.notEqual(row.confirm_hash, sha(code), 'the confirm code is not the setup code');
   assert.doesNotMatch(JSON.stringify(row), new RegExp(app.confirmCode()), 'only the hash is stored');
@@ -417,7 +436,7 @@ test('the set-password step only opens for a live student row', async t => {
 });
 
 test('with the flag off the student setup step and confirm pages are dark', async t => {
-  const app = environment(t);
+  const app = environment(t, RECOVERY);
   const { code } = await enroll(app);
   const off = { ...app.env, LHD_STUDENT_SIGNUP: undefined };
   delete off.LHD_STUDENT_SIGNUP;
@@ -425,7 +444,7 @@ test('with the flag off the student setup step and confirm pages are dark', asyn
   assert.equal(response.status, 410);
   assert.equal((await worker.fetch(new Request(site + '/signup/confirm'), off)).status, 404);
   assert.equal((await worker.fetch(new Request(site + '/signup/confirm.js'), off)).status, 404);
-  const confirmPost = await worker.fetch(new Request(site + '/signup/confirm', { method: 'POST', headers: { Origin: site }, body: new URLSearchParams({ code: app.confirmCode() }) }), off);
+  const confirmPost = await worker.fetch(new Request(site + '/signup/confirm', { method: 'POST', headers: { Origin: site }, body: new URLSearchParams({ code: app.confirmCode(), pow: POW }) }), off);
   assert.equal(confirmPost.status, 404);
   assert.equal([...app.state.users.values()][0].email_verified, false);
 });
@@ -488,62 +507,76 @@ test('an account left disabled by an unfinished setup is turned on when the real
   assert.deepEqual([after.enabled, after.email_verified, after.user_expires], [true, true, undefined]);
 });
 
-test('GET on the confirm page changes nothing; only the POST confirms, once, and clears the expiry', async t => {
-  const app = environment(t);
+test('a click on the confirm mail never verifies: the page only asks Rauthy for the reset email', async t => {
+  const app = environment(t, RECOVERY);
   await enroll(app);
   const code = app.confirmCode();
-  const puts = () => app.state.events.filter(event => event === 'put-user').length;
-  const before = puts();
+  const [user] = app.state.users.values();
+  const untouched = () => {
+    const now = app.state.users.get(user.id);
+    assert.deepEqual([now.email_verified, now.enabled, Boolean(now.user_expires), now.password], [false, true, true, 'a-good-password']);
+    assert.equal(app.rows()[0].confirmed_at, null);
+  };
+  const putsBefore = app.state.events.filter(event => event === 'put-user').length;
   const page = await app.get('/signup/confirm?x=1#' + code);
   assert.equal(page.status, 200);
   const html = await page.text();
   assert.match(html, /<title>Confirm your recovery email \| Left Hand Dev<\/title>/);
-  assert.match(html, /Only confirm if you created this account yourself\./);
-  assert.match(html, /<button>Confirm email<\/button>/);
-  assert.match(html, /\/signup\/confirm\.js/);
+  assert.match(html, /you will choose a new password\. It replaces the password you set when you signed up\./);
+  assert.match(html, /Only continue if you created this account yourself\./);
+  assert.match(html, /<button>Send the password reset email<\/button>/);
+  assert.doesNotMatch(html, /name="password"/, 'the Worker never asks for a password here');
+  assert.match(page.headers.get('Content-Security-Policy'), /connect-src 'self'/);
   assert.equal((await app.get('/signup/confirm.js')).status, 200);
-  assert.equal((await app.get('/signup/confirm?code=' + code)).status, 200);
-  assert.equal((await app.get('/signup/confirm?code=' + code, site)).status, 200);
-  assert.equal(puts(), before, 'GET never calls Rauthy, even with the code in the query');
-  const [user] = app.state.users.values();
-  assert.equal(user.email_verified, false);
-  assert.ok(user.user_expires);
-  assert.equal(app.rows()[0].confirmed_at, null);
-  const wrongOrigin = await app.post('/signup/confirm', { code }, site, 'https://evil.example');
-  assert.equal(wrongOrigin.status, 403);
-  assert.equal(puts(), before);
+  assert.equal((await app.get('/signup/confirm?code=' + code + '&pow=' + POW)).status, 200);
+  assert.deepEqual(app.state.resetRequests, [], 'GET never reaches Rauthy');
+  untouched();
+  assert.equal((await app.post('/signup/confirm', { code, pow: POW }, site, 'https://evil.example')).status, 403);
+  assert.deepEqual(app.state.resetRequests, []);
 
-  const confirmed = await app.post('/signup/confirm', { code });
-  assert.equal(confirmed.status, 200);
-  assert.match(await confirmed.text(), /Email confirmed/);
+  // The button: Rauthy is asked for its ordinary reset email, and nothing else changes.
+  const sent = await app.post('/signup/confirm', { code, pow: POW });
+  assert.equal(sent.status, 200);
+  assert.match(await sent.text(), /If this link is valid, we sent a password reset email to this address\. Open it and choose a new password\./);
+  assert.deepEqual(app.state.resetRequests, [{ email: 'kid@example.com', pow: POW }]);
+  assert.equal(app.state.events.filter(event => event === 'put-user').length, putsBefore, 'no account update');
+  untouched();
+  const noPow = await app.post('/signup/confirm', { code });
+  assert.equal(noPow.status, 400);
+  assert.equal(app.state.resetRequests.length, 1);
+  untouched();
+
+  // Only choosing the new password on the reset page confirms.
+  const done = await app.recover(user.id, 'New-Password-9');
+  assert.equal(done.status, 200);
   const after = app.state.users.get(user.id);
   assert.equal(after.email_verified, true);
-  assert.equal(after.user_expires, undefined, 'the expiry is cleared');
+  assert.equal(after.user_expires, undefined, 'the expiry is cleared at that moment');
+  assert.equal(after.enabled, true);
   assert.deepEqual(after.roles, []);
   assert.equal(after.groups, undefined);
-  assert.equal(after.enabled, true);
+  assert.equal(after.password, 'New-Password-9');
+  assert.notEqual(after.password, 'a-good-password', 'the password set at sign-up stops working');
   assert.ok(app.rows()[0].confirmed_at);
-  const second = await app.post('/signup/confirm', { code });
-  assert.equal(second.status, 410);
-  assert.equal(puts(), before + 1, 'a used link does nothing');
+  const reused = await app.post('/signup/confirm', { code, pow: POW });
+  assert.equal(reused.status, 410);
+  assert.equal(app.state.resetRequests.length, 1, 'a finished link does nothing');
 });
 
-test('the confirm endpoint verifies student rows only, and says the same thing about every failure', async t => {
-  const app = environment(t);
+test('the confirm link works for student rows only, and every failure looks the same', async t => {
+  const app = environment(t, RECOVERY);
   await enroll(app);
   const [user] = app.state.users.values();
   app.db.prepare("UPDATE signups SET rauthy_id = 'detachedrow1'").run(); // free the account id for the crafted rows below
-  const puts = () => app.state.events.filter(event => event === 'put-user').length;
-  const before = puts();
-  const refusal = await (await app.post('/signup/confirm', { code: 'e'.repeat(64) })).text();
+  const refusal = await (await app.post('/signup/confirm', { code: 'e'.repeat(64), pow: POW })).text();
   assert.match(refusal, /Confirmation link unavailable/);
   const refuse = async (label, setup) => {
     const code = (label.charCodeAt(0).toString(16) + 'c'.repeat(64)).slice(0, 64);
     setup(code);
-    const response = await app.post('/signup/confirm', { code });
+    const response = await app.post('/signup/confirm', { code, pow: POW });
     assert.equal(response.status, 410, label);
     assert.equal(await response.text(), refusal, label + ': same page as an unknown code');
-    assert.equal(puts(), before, label);
+    assert.deepEqual(app.state.resetRequests, [], label);
     app.db.prepare('DELETE FROM signups WHERE confirm_hash = ?').run(sha(code));
   };
   const insert = (code, extra) => app.db.prepare(`INSERT INTO signups (id, token_hash, name, recovery_email, expires_at, kind, source, return_path, student, confirm_hash, rauthy_id, completed_at)
@@ -552,35 +585,33 @@ test('the confirm endpoint verifies student rows only, and says the same thing a
   await refuse('not a student row', code => insert(code, { student: 0 }));
   await refuse('expired row', code => insert(code, { expires: 1 }));
   await refuse('no account on the row', code => insert(code, { rauthy: null }));
-  await refuse('account that is not there', code => insert(code, { rauthy: 'nobodyhere1' }));
+  await refuse('already confirmed', code => { insert(code, {}); app.db.prepare('UPDATE signups SET confirmed_at = 5 WHERE confirm_hash = ?').run(sha(code)); });
   const ordinary = await app.post('/signup', { source: 'rashio', kind: 'personal', email: 'other@example.com', age13: '1' });
   assert.equal(ordinary.status, 200);
-  await refuse('an ordinary verification code', () => {});
   const verificationCode = /verify#([a-f0-9]{64})/.exec(app.mail.at(-1).text)[1];
-  const viaVerification = await app.post('/signup/confirm', { code: verificationCode });
-  assert.equal(viaVerification.status, 410);
-  assert.equal(puts(), before);
-  const wrongAccount = environment(t);
-  await enroll(wrongAccount);
-  wrongAccount.db.prepare("UPDATE signups SET recovery_email = 'changed@example.com'").run();
-  const drift = await wrongAccount.post('/signup/confirm', { code: wrongAccount.confirmCode() });
-  assert.equal(drift.status, 410, 'the account must still carry the address on the row');
-  assert.equal([...wrongAccount.state.users.values()][0].email_verified, false);
-  assert.equal(wrongAccount.rows()[0].confirmed_at, null);
+  const viaVerification = await app.post('/signup/confirm', { code: verificationCode, pow: POW });
+  assert.equal(viaVerification.status, 410, 'an ordinary verification code is not a confirm code');
+  assert.deepEqual(app.state.resetRequests, []);
+  assert.equal((await app.post('/signup/confirm', { code: 'e'.repeat(64) })).status, 410, 'unknown code answers the same without a proof of work');
 });
 
-test('a failed Rauthy update during confirm does not use up the link', async t => {
-  const app = environment(t);
-  await enroll(app);
-  const code = app.confirmCode();
-  app.state.failUserPut = true;
-  const failed = await app.post('/signup/confirm', { code });
-  assert.equal(failed.status, 503);
-  assert.equal(app.rows()[0].confirmed_at, null);
-  assert.equal([...app.state.users.values()][0].email_verified, false);
-  app.state.failUserPut = false;
-  assert.equal((await app.post('/signup/confirm', { code })).status, 200);
-  assert.equal([...app.state.users.values()][0].email_verified, true);
+test('the confirm step needs the recovery path, and is rate limited', async t => {
+  const off = environment(t);
+  await enroll(off);
+  const sent = await off.post('/signup/confirm', { code: off.confirmCode(), pow: POW });
+  assert.equal(sent.status, 503);
+  assert.deepEqual(off.state.resetRequests, []);
+  const limited = environment(t, { ...RECOVERY, RECOVERY_LIMIT: { limit: async ({ key }) => ({ success: !key.startsWith('confirm:') }) } });
+  await enroll(limited);
+  const response = await limited.post('/signup/confirm', { code: limited.confirmCode(), pow: POW });
+  assert.equal(response.status, 429);
+  assert.deepEqual(limited.state.resetRequests, []);
+  const down = environment(t, RECOVERY);
+  await enroll(down);
+  const original = globalThis.fetch;
+  const failing = t.mock.method(globalThis, 'fetch', async (url, request) => url.endsWith('/users/request_reset') ? new Response(null, { status: 503 }) : original(url, request));
+  assert.equal((await down.post('/signup/confirm', { code: down.confirmCode(), pow: POW })).status, 503);
+  failing.mock.restore();
 });
 
 test('the real owner using Forgot password on an unconfirmed student account keeps it from expiring', async t => {
@@ -600,7 +631,7 @@ test('the real owner using Forgot password on an unconfirmed student account kee
   assert.equal(app.state.users.get(user.id).email_verified, true);
   assert.ok(app.rows()[0].confirmed_at);
   // The old confirm link is then spent.
-  assert.equal((await app.post('/signup/confirm', { code: app.confirmCode() })).status, 410);
+  assert.equal((await app.post('/signup/confirm', { code: app.confirmCode(), pow: POW })).status, 410);
 });
 
 test('recovery for an ordinary account makes no extra account calls and works before the migration', async t => {
@@ -636,16 +667,17 @@ test('after the expiry the address is free again: the old row is purged and a ne
   assert.equal(ordinary.rows().length, 1);
 });
 
-test('the account page names are placeholders only when the account has none', async t => {
-  const app = environment(t);
+test('the names are placeholders only when the account has none (the put-back and the Forgot-password completion)', async t => {
+  const app = environment(t, RECOVERY);
   await enroll(app);
   const [user] = app.state.users.values();
   assert.equal(app.state.lastPut.given_name, 'Student');
   assert.equal(app.state.lastPut.family_name, 'Account');
   app.state.users.set(user.id, { ...user, given_name: 'Sam', family_name: 'Lee', groups: ['user'], roles: ['user'] });
-  assert.equal((await app.post('/signup/confirm', { code: app.confirmCode() })).status, 200);
+  app.state.resets.set(user.id, 'n'.repeat(64));
+  assert.equal((await app.recover(user.id, 'New-Password-9')).status, 200);
   const kept = app.state.users.get(user.id);
-  assert.deepEqual([kept.given_name, kept.family_name, kept.groups, kept.roles], ['Sam', 'Lee', ['user'], ['user']]);
+  assert.deepEqual([kept.given_name, kept.family_name, kept.groups, kept.roles, kept.email_verified], ['Sam', 'Lee', ['user'], ['user'], true]);
 });
 
 // ---- the ordinary flow must not notice the student mode --------------------------------------------------
