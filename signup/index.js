@@ -5,6 +5,7 @@ import { reserveActivation } from './activation-relay.js';
 import { destination } from './destination.js';
 import { hex, readForm, sha256 } from './request.js';
 import { handleSetup } from './setup.js';
+import { handleStudentConfirm, handleStudentSetup, startStudentSignup, studentRequested } from './student.js';
 import { AddressUnavailable, assertRauthyAddressAvailable, createRauthyAccount, ensureAlias } from './provision.js';
 import { escapeHtml, page, rashioSignupAlternative, signupPage, style, verificationPage, verifyScript } from './views.js';
 
@@ -60,7 +61,13 @@ const unavailable = () => page('Address unavailable', '<p>Choose another LeftHan
 function signupOptions(env, fields) {
   if (env.FIRST_PARTY_SIGNUP !== '1' ||
       (env.FIRST_PARTY_CANARY_EMAIL && fields.get('pilot') !== '1')) return null;
-  return { ...destination(fields.get('source'), fields.get('return')), pilot: Boolean(env.FIRST_PARTY_CANARY_EMAIL), SIGNUP_LOOPBACK: env.SIGNUP_LOOPBACK, inviteOnly: signupMode(env) === 'invite', brandedByInvitation: brandedNeedsInvite(env), turnstileSiteKey: turnstileRequired(env) ? (env.TURNSTILE_SITE_KEY ?? '') : '', kind: fields.get('kind') === 'branded' ? 'branded' : 'personal' };
+  return { ...destination(fields.get('source'), fields.get('return')), pilot: Boolean(env.FIRST_PARTY_CANARY_EMAIL), SIGNUP_LOOPBACK: env.SIGNUP_LOOPBACK, inviteOnly: signupMode(env) === 'invite', brandedByInvitation: brandedNeedsInvite(env), turnstileSiteKey: turnstileRequired(env) ? (env.TURNSTILE_SITE_KEY ?? '') : '', ...studentOptions(env, fields), kind: fields.get('kind') === 'branded' ? 'branded' : 'personal' };
+}
+
+// Student sign-up mode (LHD_STUDENT_SIGNUP): the form carries the flag only when every condition holds.
+function studentOptions(env, fields) {
+  const student = studentRequested(env, fields, fields.get('kind') === 'branded' ? 'branded' : 'personal');
+  return { student, setupOrigin: student ? env.SETUP_ORIGIN : undefined };
 }
 
 const addressOf = signup => signup.kind === 'personal' ? signup.recovery_email : signup.name + '@lefthanddev.com';
@@ -108,6 +115,7 @@ async function sendVerification(env, request, fields) {
   if (!visitor.success || !recipient.success) {
     return page('Too many requests', '<p>Wait a minute and <a href="/signup">try again</a>.</p>', 429);
   }
+  if (options?.student) return await startStudentSignup(env, fields, email);
 
   const code = hex(crypto.getRandomValues(new Uint8Array(32)));
   const id = crypto.randomUUID();
@@ -267,6 +275,8 @@ export default {
       const setupRequest = activationProxy
         ? new Request(env.SETUP_ORIGIN + path + new URL(request.url).search, request)
         : request;
+      const student = await handleStudentSetup(setupRequest, env);
+      if (student) return student;
       const setup = await handleSetup(setupRequest, env);
       if (setup) return setup;
       if (activationProxy) {
@@ -276,6 +286,8 @@ export default {
     }
     const recovery = await handleRecovery(request, env, new URL(request.url));
     if (recovery) return recovery;
+    const confirmation = await handleStudentConfirm(request, env, new URL(request.url));
+    if (confirmation) return confirmation;
     if (request.method === 'GET') {
       if (Object.hasOwn(accountPaths, pathname) && (origin === env.SITE_ORIGIN || origin === env.SETUP_ORIGIN)) {
         if (brandedLoginEnabled(env)) return new Response(null, { status: 302, headers: { Location: brandedAccountUrl(env), 'Cache-Control': 'no-store' } });

@@ -87,15 +87,16 @@ export function signupPage(error = '', options = null) {
     const { source, path, kind, pilot } = options;
     const alternate = kind === 'personal' ? 'branded' : 'personal';
     const alternateUrl = '/signup/?' + new URLSearchParams({ source, return: path, kind: alternate, ...(pilot ? { pilot: '1' } : {}) });
-    return page('Create a LeftHandDev account', `
+    const response = page('Create a LeftHandDev account', `
 <p>Use one account across LeftHandDev apps.</p>
 ${options.inviteOnly ? '<p>Signup is by invitation. Enter the email address your invitation was sent to.</p>' : ''}
-${kind === 'personal' && options.brandedByInvitation ? '' : `<p><a href="${escapeHtml(alternateUrl)}">${kind === 'personal' ? 'Choose a @lefthanddev.com address' : 'Sign up with an email you already own'}</a></p>`}
+${options.student || (kind === 'personal' && options.brandedByInvitation) ? '' : `<p><a href="${escapeHtml(alternateUrl)}">${kind === 'personal' ? 'Choose a @lefthanddev.com address' : 'Sign up with an email you already own'}</a></p>`}
 ${error ? `<p role="alert">${escapeHtml(error)}</p>` : ''}
 <form method="post" action="/signup">
 <input type="hidden" name="source" value="${escapeHtml(source)}">
 <input type="hidden" name="return" value="${escapeHtml(path)}">
 <input type="hidden" name="kind" value="${kind}">
+${options.student ? '<input type="hidden" name="student" value="1">' : ''}
 ${pilot ? '<input type="hidden" name="pilot" value="1">' : ''}
 ${kind === 'branded' ? `<label for="name">Choose your address</label>
 <div class="address"><input id="name" name="name" autocomplete="username" spellcheck="false" autocapitalize="none" required minlength="3" maxlength="30" aria-describedby="address-domain"><span id="address-domain">@lefthanddev.com</span></div>` : ''}
@@ -104,8 +105,15 @@ ${kind === 'branded' ? `<label for="name">Choose your address</label>
 <label class="check" for="age13"><input id="age13" name="age13" type="checkbox" value="1" required><span>I&#8217;m 13 or older. Younger students join through their teacher with a class code.</span></label>
 ${options.turnstileSiteKey ? `<div class="cf-turnstile" data-sitekey="${escapeHtml(options.turnstileSiteKey)}" data-theme="auto"></div>
 <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>` : ''}
-<button>Send verification email</button></form>
+${options.student ? '<small>You’ll choose your password on the next screen. We’ll email this address a link to confirm it later; you can sign in before then. Accounts that are never confirmed are removed after 14 days.</small>' : ''}
+<button>${options.student ? 'Create account' : 'Send verification email'}</button></form>
 ${rashioSignupAlternative(source, options)}`, error ? 400 : 200, true, { turnstile: Boolean(options.turnstileSiteKey) });
+    // After the form, the browser goes straight to the set-password page on the login host.
+    if (options.student && options.setupOrigin) {
+      response.headers.set('Content-Security-Policy',
+        response.headers.get('Content-Security-Policy').replace("form-action 'self'", "form-action 'self' " + options.setupOrigin));
+    }
+    return response;
   }
   return page('Create a LeftHandDev account', `
 <p>Use one account to sign in to LeftHandDev apps. Your new address forwards setup and recovery email to an inbox you already use.</p>

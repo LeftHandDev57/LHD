@@ -2,6 +2,7 @@ import { activationToken } from './activation-relay.js';
 import { continuation } from './destination.js';
 import { recoveryEnabled } from './recovery.js';
 import { sha256 } from './request.js';
+import { studentRecovered } from './student.js';
 import { escapeHtml, page } from './views.js';
 
 const emailLink = /^\/auth\/v1\/users\/([A-Za-z0-9]{8,64})\/reset\/([A-Za-z0-9]{64})$/;
@@ -263,6 +264,7 @@ async function recoveryPost(request, env, data) {
     if (!body.mfa_code && result.status === 400 && error.message === 'MFA code is missing') return json({}, 409);
     return json({}, result.status === 400 || result.status === 406 ? 400 : 403);
   }
+  await studentRecovered(env, data.user);
   const completed = json({});
   completed.headers.append('Set-Cookie', setCookie('', 0));
   return completed;

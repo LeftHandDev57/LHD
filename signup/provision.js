@@ -72,7 +72,7 @@ export async function ensureAlias(env, signup) {
   throw new Error('Stalwart did not create the forwarding address');
 }
 
-function rauthy(env, path, method, body) {
+export function rauthy(env, path, method, body) {
   if (typeof env.RAUTHY_KEY !== 'string' || !env.RAUTHY_KEY) throw new Error('Rauthy service key missing');
   const key = env.RAUTHY_KEY.replace(/^API-Key\s+/, '');
   return upstream(env.RAUTHY_URL + path, 'API-Key ' + key, method, body);
