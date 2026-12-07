@@ -26,6 +26,11 @@ The contact form is not part of this repo. The page loads it from `contact.lefth
 plain HTML files that share `site.css` and `site.js`. Cloudflare Pages serves `apps.html` at
 `/apps` and `privacy/rashio.html` at `/privacy/rashio`.
 
+`/about`, the per-app pages under `apps/` (`/apps/rashio` and so on), `404.html`, `sitemap.xml` and
+`robots.txt` are written whole by `node signup/apps-sync.mjs` from `signup/apps.js` and the longer
+descriptions in `signup/app-pages.js`. Edit those two files, not the output. `404.html` makes unknown
+paths answer 404 instead of a copy of the home page.
+
 The list of apps lives in one place, `signup/apps.js`. It feeds the `/apps` cards,
 `lefthanddev.com/apps.json` (for the shared app switcher) and the app list on the account page
 at `login.lefthanddev.com/account`. After changing it, or the shared header and footer, run:

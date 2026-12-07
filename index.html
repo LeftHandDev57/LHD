@@ -3,12 +3,17 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Left Hand Dev | Software written with the other hand</title>
-  <meta name="description" content="Left Hand Dev is a one-teacher software shop: browser tools for math, statistics and computer science classrooms, plus a few things built for the shop and the home lab.">
+  <title>Left Hand Dev | Classroom apps for math, statistics and computer science</title>
+  <meta name="description" content="Left Hand Dev makes browser-based education apps for math, statistics and computer science classes: open textbooks, a statistics calculator, test builders and a JavaScript classroom, written by a teacher for teachers and students.">
   <meta name="color-scheme" content="light dark">
-  <meta property="og:title" content="Left Hand Dev">
+  <meta property="og:title" content="Left Hand Dev: classroom apps for math, statistics and computer science">
   <meta property="og:description" content="Twenty-one problems, solved with the other hand. Classroom tools for math, statistics and CS, and a few things for the shop.">
   <meta property="og:type" content="website">
+  <!-- canonical:start -->
+  <link rel="canonical" href="https://lefthanddev.com/">
+  <meta property="og:url" content="https://lefthanddev.com/">
+  <meta property="og:site_name" content="Left Hand Dev">
+  <!-- canonical:end -->
   <script>
     (function () {
       var t = null;
@@ -360,6 +365,20 @@
     @media (max-width: 759px) { .looseleaf li { grid-template-columns: auto 1fr; } .looseleaf li > p { grid-column: 1 / -1; } }
         @media (min-width: 760px) { .looseleaf p { grid-column: auto; margin: 0; } }
     
+    /* Apps for teachers and students: a plain list, readable with no script or style */
+    .ed { margin: 0 0 4rem; }
+    .ed .sec-sub { margin-bottom: 0.75rem; }
+    .ed-more { margin: 0 0 1.5rem; max-width: 60ch; color: var(--ink-soft); }
+    .ed-more a { color: var(--red); font-weight: 600; text-underline-offset: 3px; }
+    .lhd-apps { list-style: none; margin: 0; padding: 0; border-top: 2px solid var(--ink); display: grid; grid-template-columns: 1fr; column-gap: 2.5rem; }
+    @media (min-width: 760px) { .lhd-apps { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+    .lhd-apps li { padding: 1rem 0; border-bottom: 1px dashed color-mix(in srgb, var(--ink) 40%, transparent); }
+    .lhd-apps h3 { margin: 0 0 0.25rem; font-size: 1.3rem; letter-spacing: -0.01em; font-weight: 700; }
+    .lhd-apps h3 a { text-decoration: underline; text-decoration-color: var(--red); text-decoration-thickness: 2px; text-underline-offset: 5px; }
+    .lhd-apps h3 a:hover { color: var(--red); }
+    .lhd-apps p { margin: 0; color: var(--ink-soft); }
+    .lhd-apps .for { display: block; margin-top: 0.2rem; font-family: var(--mono); font-size: 0.85rem; }
+
     /* Answer key: four index cards */
     .key { padding: 3rem 0 4.5rem; border-top: 2px solid var(--ink); }
     .key .sig { color: var(--red); font-weight: 300; margin-right: 0.1em; }
@@ -482,6 +501,26 @@
         <p class="stack-cap">rāSHio, drawing a histogram live in the browser.</p>
       </section>
 
+
+      <section id="classroom-apps" class="ed" aria-labelledby="ed-title">
+        <div class="sec-title"><h2 id="ed-title">Apps for teachers and students</h2></div>
+        <p class="sec-sub">Left Hand Dev is a set of education apps written by a math and computer science teacher. They run in the browser, most need nothing installed, and one LeftHandDev account signs a teacher in to all of them. Students join their classes with a code from their teacher, so they don&#8217;t need an account.</p>
+        <p class="ed-more">Each app below has its own page that says who it is for and what it does. <a href="/about">Read more about Left Hand Dev</a>, or <a href="/apps">see every app with its sign-in</a>.</p>
+          <!-- apps-summary:start -->
+  <ul class="lhd-apps">
+            <li><h3><a href="/apps/mail">LeftHandDev Mail</a></h3><p>Webmail for @lefthanddev.com mailboxes. <span class="for">For: People with a LeftHandDev mailbox.</span></p></li>
+            <li><h3><a href="/apps/cloud">LeftHandCloud</a></h3><p>Files and folders you can open in OfficeCraft. <span class="for">For: Invited LeftHandDev accounts that want somewhere to keep files.</span></p></li>
+            <li><h3><a href="/apps/bookshelf">book<span class="sh">SH</span>elf</a></h3><p>Open textbooks with worked examples, notes and slides. <span class="for">For: Students reading for a course, and the teachers who assign the reading.</span></p></li>
+            <li><h3><a href="/apps/rashio">rā<span class="sh">SH</span>io</a></h3><p>A statistics calculator for the intro course. <span class="for">For: Students in an introductory statistics course, and their teachers.</span></p></li>
+            <li><h3><a href="/apps/vershion">ver<span class="sh">SH</span>ion</a></h3><p>Question banks in, printed tests and answer keys out. <span class="for">For: Teachers who write and print tests.</span></p></li>
+            <li><h3><a href="/apps/dad">D.A.D</a></h3><p>Dynamic Assessment Developer, verSHion’s sibling for building assessments. <span class="for">For: Teachers building assessments.</span></p></li>
+            <li><h3><a href="/apps/officecraft">OfficeCraft</a></h3><p>Documents, spreadsheets, slides and PDFs as tabs in one window. <span class="for">For: Anyone who needs to open or edit everyday documents.</span></p></li>
+            <li><h3><a href="/apps/inishial">ini<span class="sh">SH</span>ial</a></h3><p>A living syllabus that parents initial section by section. <span class="for">For: Teachers, students and the parents or guardians who sign the syllabus.</span></p></li>
+            <li><h3><a href="/apps/shcode">se<span class="sh">SH</span>ion</a></h3><p>A JavaScript classroom with lessons, an editor and autograding. <span class="for">For: Students learning JavaScript, and the teachers who run the class.</span></p></li>
+            <li><h3><a href="/apps/4u3d">4U3D</a></h3><p>A 3D-printing shop. Opening soon; bespoke pieces and repairs by request. <span class="for">For: Customers of a small 3D-printing shop.</span></p></li>
+          </ul>
+  <!-- apps-summary:end -->
+      </section>
 
       <section id="problems" aria-labelledby="problems-title">
         <div class="ph"><div>
@@ -688,7 +727,7 @@
     <footer>
       <span>LeftHandDev &middot; <span id="year">2026</span></span>
       <span class="note" aria-hidden="true">show your work.</span>
-      <span class="flinks"><a href="/apps">Apps</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="#contact">Contact</a><a href="https://steven.lefthanddev.com/">Steven&#8217;s CV</a><a href="https://github.com/shuff57">GitHub</a></span>
+      <span class="flinks"><a href="/about">About</a><a href="/apps">Apps</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="#contact">Contact</a><a href="https://steven.lefthanddev.com/">Steven&#8217;s CV</a><a href="https://github.com/shuff57">GitHub</a></span>
     </footer>
   </div>
 

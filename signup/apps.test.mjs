@@ -3,7 +3,8 @@ import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import test from 'node:test';
 import { APPS, APPS_VERSION, SIGN_IN_TEXT, STATUS_TEXT, appsDocument } from './apps.js';
-import { PAGES, ROOT, appCards, staleFiles } from './apps-sync.mjs';
+import { GENERATED_PAGES, PAGES, ROOT, SITEMAP_FILES, appCards, pathOf, staleFiles } from './apps-sync.mjs';
+import { APP_PAGES } from './app-pages.js';
 import { MAIL_URL, accountScript, accountView, appsSection } from './account.js';
 import worker from './index.js';
 
@@ -70,13 +71,13 @@ test('every app privacy link and every internal link on the front-door pages lan
     assert.ok(exists(path), app.privacy);
     if (hash) assert.ok(privacy.includes(`id="${hash}"`), app.privacy);
   }
-  for (const file of Object.keys(PAGES)) {
+  for (const file of [...Object.keys(PAGES), ...GENERATED_PAGES, 'index.html']) {
     const html = read(file);
-    for (const [, href] of html.matchAll(/href="(\/[^"#]*)(#[^"]*)?"/g)) assert.ok(exists(href), `${file} links to ${href}`);
+    for (const [, href] of html.matchAll(/href="(\/[^"#]*)(#[^"]*)?"/g)) assert.ok(exists(href.split('?')[0]) || href.startsWith('/signup'), `${file} links to ${href}`);
     for (const [, id] of html.matchAll(/href="#([^"]+)"/g)) assert.ok(html.includes(`id="${id}"`), `${file} links to #${id}`);
     const pageIds = [...html.matchAll(/ id="([^"]+)"/g)].map(match => match[1]);
     assert.equal(new Set(pageIds).size, pageIds.length, `${file} has duplicate ids`);
-    assert.match(html, /<main id="main">/, file);
+    if (file !== 'index.html') assert.match(html, /<main id="main">/, file);
     assert.match(html, /<html lang="en">/, file);
   }
 });
@@ -100,7 +101,7 @@ test('privacy and terms are published, and the footers, app cards, home page and
 });
 
 test('the public pages name no server internals', () => {
-  for (const file of [...Object.keys(PAGES), 'apps.json', 'site.css', 'site.js']) {
+  for (const file of [...Object.keys(PAGES), ...GENERATED_PAGES, 'index.html', 'apps.json', 'site.css', 'site.js', 'sitemap.xml', 'robots.txt']) {
     const text = read(file);
     assert.doesNotMatch(text, /\b\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}\b/, `${file}: IP address`);
     assert.doesNotMatch(text, /huffpalmer|rauthy|stalwart|opencloud|pangolin|traefik|\bNAS\b|\bVPS\b|tailnet|client_id/i, `${file}: internals`);
@@ -159,4 +160,36 @@ test('the account script shows the right mail line for a branded or a personal a
   assert.equal(nodes['#mail-branded'].hidden, true, 'only the real domain counts');
   assert.match(accountScript, /showMail\(user\.email\)/);
   assert.doesNotMatch(source, /innerHTML/, 'the address is set as text');
+});
+
+test('every app has its own page with real text, and the home page lists them all in plain HTML', () => {
+  assert.deepEqual(Object.keys(APP_PAGES).sort(), APPS.map(app => app.id).sort(), 'one description per app, no extras');
+  const words = html => html.replace(/<(script|style|svg)[^>]*>[\s\S]*?<\/\1>/g, ' ').replace(/<[^>]+>/g, ' ').match(/[\p{L}\p{N}][\p{L}\p{N}'’.-]*/gu)?.length ?? 0;
+  for (const app of APPS) {
+    const page = read(`apps/${app.id}.html`);
+    assert.ok(words(page) >= 130, `${app.id} page has ${words(page)} words`);
+    assert.match(page, new RegExp(`<link rel="canonical" href="https://lefthanddev.com/apps/${app.id}">`));
+    assert.match(page, /<meta name="description" content="[^"]{40,}">/);
+    assert.ok(read('index.html').includes(`href="/apps/${app.id}"`), `home links ${app.id}`);
+    assert.ok(read('apps.html').includes(`href="/apps/${app.id}"`), `apps page links ${app.id}`);
+  }
+  assert.ok(words(read('index.html')) >= 800, 'home page has several hundred words of text');
+  assert.ok(words(read('about.html')) >= 400, 'about page has real text');
+  assert.match(read('index.html'), /<html lang="en">/);
+  assert.match(read('index.html'), /<link rel="canonical" href="https:\/\/lefthanddev.com\/">/);
+  assert.doesNotMatch(read('signup/app-pages.js'), /\bfree\b/i, 'no "free" claim: some apps sell plans');
+});
+
+test('the sitemap lists only real pages, robots.txt points to it, and the 404 page is not indexed', () => {
+  const sitemap = read('sitemap.xml');
+  const locs = [...sitemap.matchAll(/<loc>https:\/\/lefthanddev\.com([^<]*)<\/loc>/g)].map(match => match[1]);
+  assert.equal(locs.length, SITEMAP_FILES.length);
+  for (const [i, file] of SITEMAP_FILES.entries()) {
+    assert.ok(existsSync(join(ROOT, file)), `${file} exists`);
+    assert.equal(locs[i], pathOf(file));
+  }
+  assert.ok(!locs.includes('/404'));
+  assert.match(read('robots.txt'), /^Sitemap: https:\/\/lefthanddev\.com\/sitemap\.xml$/m);
+  assert.match(read('404.html'), /<meta name="robots" content="noindex">/);
+  for (const file of SITEMAP_FILES) assert.doesNotMatch(read(file), /<meta name="robots" content="noindex">/, `${file} is indexable`);
 });
