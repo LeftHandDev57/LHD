@@ -6,8 +6,11 @@
 // source=bookshelf, return=/tutor exactly, kind=personal, and rows with student=1 (migration 0005).
 //
 // Rauthy 0.37.2 sets email_verified=true when a set-password (reset-token) call completes. Here that token,
-// its csrf value and cookie stay on the server, so the browser can't finish the reset on its own, and the Worker
-// puts email_verified back to false straight afterwards. A failed put-back is recorded (repair_at) and retried.
+// its csrf value and cookie stay on the server, so the browser can't finish the reset on its own. The account is
+// DISABLED before the reset call (Rauthy accepts the reset on a disabled account and leaves it disabled), and one
+// update afterwards turns it back on with email_verified=false. So no sign-in can ever get a token that says
+// "verified", and if the last update fails the account simply stays disabled. That is recorded (repair_at)
+// and finished on the next visit.
 import { activationToken, reserveActivation } from './activation-relay.js';
 import { continuation } from './destination.js';
 import { AddressUnavailable, assertRauthyAddressAvailable, rauthy } from './provision.js';
@@ -101,20 +104,20 @@ async function createStudentAccount(env, address, expiresAtSeconds) {
 
 // PUT /users/{id} wants the whole user (names, enabled, roles...). Read it, change only email_verified and the
 // expiry, and write it back. Names an account does not have are filled with neutral placeholders.
-async function rewriteUser(env, userId, { verified, clearExpiry, expectEmail }) {
+async function rewriteUser(env, userId, { verified, clearExpiry, expectEmail, enabled }) {
   const found = await rauthy(env, '/users/' + encodeURIComponent(userId), 'GET');
   if (found.status === 404) throw new MismatchedAccount();
   if (!found.ok) throw new Error('Rauthy lookup failed: ' + found.status);
   const user = await found.json();
   if (user.id !== userId || (expectEmail && user.email !== expectEmail)) throw new MismatchedAccount();
-  if (user.email_verified === verified && (!clearExpiry || !user.user_expires)) return;
+  if (user.email_verified === verified && (enabled === undefined || user.enabled === enabled) && (!clearExpiry || !user.user_expires)) return;
   const body = {
     email: user.email,
     given_name: user.given_name || PLACEHOLDER.given_name,
     family_name: user.family_name || PLACEHOLDER.family_name,
     language: user.language || 'en',
     roles: Array.isArray(user.roles) ? user.roles : [],
-    enabled: user.enabled !== false,
+    enabled: enabled ?? user.enabled !== false,
     email_verified: verified,
   };
   if (Array.isArray(user.groups)) body.groups = user.groups;
@@ -123,7 +126,7 @@ async function rewriteUser(env, userId, { verified, clearExpiry, expectEmail }) 
   const written = await rauthy(env, '/users/' + encodeURIComponent(userId), 'PUT', body);
   if (!written.ok) throw new Error('Rauthy account update failed: ' + written.status);
   const saved = await written.json().catch(() => null);
-  if (saved && saved.email_verified !== verified) throw new Error('Rauthy did not keep email_verified');
+  if (saved && (saved.email_verified !== verified || (enabled !== undefined && saved.enabled !== enabled))) throw new Error('Rauthy did not keep the update');
 }
 
 async function withRetries(work, attempts = 3, pause = 150) {
@@ -183,7 +186,7 @@ async function setupPost(request, env, fields) {
   const code = fields.get('code') ?? '';
   const signup = await env.SIGNUPS.prepare(
     'SELECT * FROM signups WHERE token_hash = ? AND student = 1',
-  ).bind(await sha256(code)).first();
+  ).bind(await sha256(code)).first().catch(() => null); // no student column yet (migration not applied): not ours
   if (!signup) return null; // not a student code: the ordinary handler answers
   if (!signup.rauthy_id || signup.expires_at < Date.now()) return setupUnavailable();
   if (signup.completed_at) return setupDone();
@@ -202,15 +205,20 @@ async function setupPost(request, env, fields) {
     if (typeof password !== 'string' || !password || password.length > 256 || password !== fields.get('confirm')) {
       return passwordPage(code, context.policy, returnOrigin, 'Enter matching passwords to continue.');
     }
-    const result = await resetRequest(env, '/users/' + encodeURIComponent(signup.rauthy_id) + '/reset', 'PUT',
-      { magic_link_id: context.token, password }, { Cookie: context.cookie, 'x-pwd-csrf-token': context.csrf });
-    if (result.status === 400 || result.status === 406) {
-      return passwordPage(code, context.policy, returnOrigin, 'Choose a password that meets the account password requirements.');
-    }
-    if (!result.ok) return result.status >= 500 ? setupBusy() : setupUnavailable();
-    // The password is saved and Rauthy has just marked the email verified. Put that back right now.
+    // Disabled first: from here until the final update nobody can sign in, so no token can say "verified".
+    await withRetries(() => rewriteUser(env, signup.rauthy_id, { verified: false, enabled: false, clearExpiry: false, expectEmail: signup.recovery_email }));
     await env.SIGNUPS.prepare('UPDATE signups SET repair_at = ? WHERE id = ? AND completed_at IS NULL')
       .bind(Date.now(), signup.id).run().catch(() => {});
+    const result = await resetRequest(env, '/users/' + encodeURIComponent(signup.rauthy_id) + '/reset', 'PUT',
+      { magic_link_id: context.token, password }, { Cookie: context.cookie, 'x-pwd-csrf-token': context.csrf });
+    if (!result.ok) {
+      await env.SIGNUPS.prepare('UPDATE signups SET repair_at = NULL WHERE id = ? AND completed_at IS NULL').bind(signup.id).run().catch(() => {});
+      if (result.status === 400 || result.status === 406) {
+        return passwordPage(code, context.policy, returnOrigin, 'Choose a password that meets the account password requirements.');
+      }
+      return result.status >= 500 ? setupBusy() : setupUnavailable();
+    }
+    // The password is saved and Rauthy has just marked the email verified. Turn the account back on, unverified.
     await finishSetup(env, signup);
     return new Response(null, { status: 303, headers: { Location: back.url, 'Cache-Control': 'no-store' } });
   } catch (error) {
@@ -220,7 +228,7 @@ async function setupPost(request, env, fields) {
 }
 
 async function finishSetup(env, signup) {
-  await withRetries(() => rewriteUser(env, signup.rauthy_id, { verified: false, clearExpiry: false, expectEmail: signup.recovery_email }));
+  await withRetries(() => rewriteUser(env, signup.rauthy_id, { verified: false, enabled: true, clearExpiry: false, expectEmail: signup.recovery_email }));
   const done = await env.SIGNUPS.prepare('UPDATE signups SET completed_at = ?, repair_at = NULL WHERE id = ? AND completed_at IS NULL')
     .bind(Date.now(), signup.id).run();
   if (done.meta.changes) await sendConfirmation(env, signup);
@@ -331,7 +339,7 @@ export async function studentRecovered(env, userId) {
     ).bind(userId).first();
     if (!signup) return;
     await env.SIGNUPS.prepare('UPDATE signups SET confirmed_at = ? WHERE id = ? AND confirmed_at IS NULL').bind(Date.now(), signup.id).run();
-    await withRetries(() => rewriteUser(env, userId, { verified: true, clearExpiry: true, expectEmail: signup.recovery_email }));
+    await withRetries(() => rewriteUser(env, userId, { verified: true, enabled: true, clearExpiry: true, expectEmail: signup.recovery_email }));
   } catch (error) {
     if (signup) await env.SIGNUPS.prepare('UPDATE signups SET confirmed_at = NULL WHERE id = ?').bind(signup.id).run().catch(() => {});
     if (signup) console.error('Student recovery needs attention', signup.id, error?.message ?? error?.name);

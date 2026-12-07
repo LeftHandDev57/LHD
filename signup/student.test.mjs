@@ -76,7 +76,7 @@ function environment(t, overrides = {}) {
       if (method === 'PUT') {
         const body = JSON.parse(request.body);
         state.events.push('put-user');
-        if (state.failUserPut) return new Response(null, { status: 503 });
+        if (state.failUserPut || (state.failAfterReset && state.passwords > 0)) return new Response(null, { status: 503 });
         for (const required of ['email', 'given_name', 'family_name', 'language', 'enabled', 'roles']) {
           if (body[required] === undefined || body[required] === '') return Response.json({ message: required + ' is required' }, { status: 400 });
         }
@@ -104,7 +104,8 @@ function environment(t, overrides = {}) {
       if (body.password.length < 8) return Response.json({ message: 'password policy' }, { status: 400 });
       state.resets.delete(match[1]);
       state.events.push('reset-put');
-      byId(match[1]).email_verified = true; // what Rauthy 0.37.2 really does
+      state.enabledAtReset = byId(match[1]).enabled;
+      byId(match[1]).email_verified = true; // what Rauthy 0.37.2 really does (and it leaves a disabled account disabled)
       state.passwords = (state.passwords ?? 0) + 1;
       return new Response(null, { status: 202 });
     }
@@ -340,7 +341,9 @@ test('setting the password leaves email_verified FALSE, keeps the expiry, then r
   assert.equal(done.headers.get('Location'), 'https://oerbookshelf.app/auth/login?return=%2Ftutor');
   assert.equal(done.headers.getSetCookie().length, 0);
   assert.equal(app.state.passwords, 1);
-  assert.deepEqual(app.state.events, ['reserve', 'create', 'reset-put', 'put-user'], 'Rauthy verifies on the reset call, then the Worker puts it back at once');
+  assert.deepEqual(app.state.events, ['reserve', 'create', 'put-user', 'reset-put', 'put-user'],
+    'the account is disabled, Rauthy verifies it on the reset call, then one update turns it on again, unverified');
+  assert.equal(app.state.enabledAtReset, false, 'nobody can sign in at the moment Rauthy marks the email verified');
   const [user] = app.state.users.values();
   assert.equal(user.email_verified, false);
   assert.deepEqual(user.roles, []);
@@ -383,9 +386,12 @@ test('a weak or mismatched password keeps the page open and changes nothing', as
   assert.match(html, /name="code" value="[a-f0-9]{64}"/);
   assert.equal([...app.state.users.values()][0].email_verified, false);
   assert.equal(app.rows()[0].completed_at, null);
+  assert.equal(app.rows()[0].repair_at, null, 'a refused password leaves no repair marker');
   assert.equal(app.mail.length, 0);
   const good = await app.setup({ action: 'student-password', code, password: 'a-good-password', confirm: 'a-good-password' });
   assert.equal(good.status, 303);
+  assert.equal([...app.state.users.values()][0].enabled, true);
+  assert.equal([...app.state.users.values()][0].email_verified, false);
 });
 
 test('the set-password step only opens for a live student row', async t => {
@@ -424,10 +430,22 @@ test('with the flag off the student setup step and confirm pages are dark', asyn
   assert.equal([...app.state.users.values()][0].email_verified, false);
 });
 
-test('if putting the email back to unverified fails, nothing is hidden: the row is marked, a retry repairs it, the mail waits', async t => {
+test('if the account cannot be disabled first, the password is not saved at all', async t => {
   const app = environment(t);
   const code = app.codeFrom(await app.signupStudent());
   app.state.failUserPut = true;
+  const failed = await app.setup({ action: 'student-password', code, password: 'a-good-password', confirm: 'a-good-password' });
+  assert.equal(failed.status, 503);
+  assert.equal(app.state.resetCalls, 0, 'no reset call while the account could not be disabled');
+  assert.equal(app.state.passwords, undefined);
+  assert.equal(app.rows()[0].repair_at, null);
+  assert.equal(app.mail.length, 0);
+});
+
+test('if turning the account back on fails, it stays DISABLED (never verified and usable); a retry finishes it, the mail waits', async t => {
+  const app = environment(t);
+  const code = app.codeFrom(await app.signupStudent());
+  app.state.failAfterReset = true;
   const failed = await app.setup({ action: 'student-password', code, password: 'a-good-password', confirm: 'a-good-password' });
   assert.equal(failed.status, 503);
   assert.match(await failed.text(), /Account setup is temporarily unavailable/);
@@ -435,16 +453,39 @@ test('if putting the email back to unverified fails, nothing is hidden: the row 
   assert.ok(row.repair_at, 'the unfinished repair is recorded');
   assert.equal(row.completed_at, null);
   assert.equal(app.mail.length, 0);
-  assert.equal([...app.state.users.values()][0].email_verified, true, 'this is the window the repair marker exists for');
-  app.state.failUserPut = false;
+  const [stuck] = app.state.users.values();
+  assert.equal(stuck.email_verified, true, 'Rauthy marked it verified');
+  assert.equal(stuck.enabled, false, 'but nobody can sign in to it');
+  app.state.failAfterReset = false;
   const retried = await app.setup({ action: 'verified-begin', code });
   assert.equal(retried.status, 200);
   assert.match(await retried.text(), /Account setup complete/);
-  assert.equal([...app.state.users.values()][0].email_verified, false);
+  const [fixed] = app.state.users.values();
+  assert.equal(fixed.email_verified, false);
+  assert.equal(fixed.enabled, true);
   assert.equal(app.rows()[0].repair_at, null);
   assert.ok(app.rows()[0].completed_at);
   assert.equal(app.mail.length, 1);
   assert.equal(app.state.passwords, 1);
+});
+
+test('an account left disabled by an unfinished setup is turned on when the real owner uses Forgot password', async t => {
+  const app = environment(t, { LHD_PASSWORD_RECOVERY: '1' });
+  const code = app.codeFrom(await app.signupStudent());
+  const weak = await app.setup({ action: 'student-password', code, password: 'short', confirm: 'short' });
+  assert.equal(weak.status, 400);
+  const [user] = app.state.users.values();
+  assert.equal(user.enabled, false);
+  const token = 'r'.repeat(64);
+  app.state.resets.set(user.id, token);
+  const begin = await app.setup({ action: 'reset-begin', user: user.id, token });
+  const csrf = /name="csrf" value="([^"]+)"/.exec(await begin.text())[1];
+  const cookie = begin.headers.getSetCookie()[0].split(';')[0];
+  const done = await worker.fetch(new Request(issuer + '/signup/setup', { method: 'POST', headers: { Origin: issuer, 'Content-Type': 'application/json', Cookie: cookie },
+    body: JSON.stringify({ action: 'reset-password', user: user.id, token, csrf, password: 'owner-new-password', confirm: 'owner-new-password' }) }), app.env);
+  assert.equal(done.status, 200);
+  const after = app.state.users.get(user.id);
+  assert.deepEqual([after.enabled, after.email_verified, after.user_expires], [true, true, undefined]);
 });
 
 test('GET on the confirm page changes nothing; only the POST confirms, once, and clears the expiry', async t => {
@@ -694,4 +735,17 @@ test('flag on, bookshelf + /tutor, but no student field: still the ordinary flow
   const off = await ordinaryJourney(environment(t, { LHD_STUDENT_SIGNUP: undefined }), params, { student: false });
   const on = await ordinaryJourney(environment(t), params, { student: false });
   assert.deepEqual(on, off);
+});
+
+test('flag on but the migration not applied yet: the ordinary flow still works exactly as with the flag off', async t => {
+  const params = { source: 'bookshelf', return: '/tutor', kind: 'personal' };
+  const off = await ordinaryJourney(environment(t, { LHD_STUDENT_SIGNUP: undefined, __migrate: false }), params, { student: false });
+  const on = await ordinaryJourney(environment(t, { __migrate: false }), params, { student: false });
+  assert.deepEqual(on, off);
+  // A genuine student form with the flag on but no migration fails closed: nothing is created.
+  const early = environment(t, { __migrate: false });
+  const refused = await early.signupStudent();
+  assert.equal(refused.status, 503);
+  assert.equal(early.state.created.length, 0);
+  assert.equal(early.mail.length, 0);
 });
