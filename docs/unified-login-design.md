@@ -85,3 +85,23 @@ The Worker unit tests run in Node (`node --test signin.test.mjs signup.test.mjs`
 
 - Rauthy upgrades can change its unversioned UI endpoints and the CSRF template. Pin the version and keep the browser test.
 - The proxy configuration is shared with other services. Back it up before every edit, add to it rather than replacing it, validate it, then confirm the other services and the login host still answer.
+
+## Student sign-up mode
+
+The signup Worker has an optional mode for students who arrive from the bookSHelf tutor. It is **off by default** and the ordinary sign-up (details form, one verification mail, set-password page) is unchanged for everyone else.
+
+**Order.** Details form, then the Worker creates the Rauthy account at once, then the browser goes straight to a branded set-password page, then back to bookSHelf `/tutor`. No mail is needed before the first sign-in. The recovery email is proven later: a mail "Confirm your recovery email" (same sender as the verification mail) carries a link whose page needs a button press (`POST`; opening the link changes nothing) and which works once.
+
+**When it applies.** Only when all of these hold: `LHD_STUDENT_SIGNUP=1`, `source=bookshelf`, the return path is exactly `/tutor`, `kind=personal`, and the form carries `student=1`. Otherwise the ordinary flow runs. Turnstile, `SIGNUP_LIMIT`, `RECOVERY_LIMIT`, the 13+ box, the address checks and the three-unverified-signups cap all still apply. There is no `@lefthanddev.com` address, no forwarding alias, no mailbox, no role and no group for students.
+
+**Email stays unverified until the confirm click.** Rauthy 0.37.2 marks `email_verified` true when a set-password (reset-token) call completes, even when that call goes straight to Rauthy. Every app links accounts by verified email, so for students that would turn an unproven address into a verified one. The mode therefore keeps Rauthy's reset token, csrf value and cookie on the server (the browser only holds a one-time code), saves the password through that call, and immediately puts `email_verified` back to false. If the put-back fails the row is marked (`repair_at`) and retried on the next visit. The ID-token claim `email_verified` is false after set-password and sign-in, and true only after the confirm click. The page has no passkey option.
+
+**Expiry.** The account is created with Rauthy's own `user_expires` (14 days). The confirm click, or the real owner finishing "Forgot password", clears it. By default Rauthy only disables an expired account and keeps the address taken, so the Rauthy settings `SCHED_USER_EXP` (how often to check) and `SCHED_USER_EXP_DELETE` (how long after expiry to delete) must be set for the clean-up to happen.
+
+**Switching it on, in order.**
+1. Apply `signup/migrations/0005_student_signup.sql` to the signups database.
+2. Give the Worker's Rauthy service key update access on Users (confirm and put-back need `PUT /users/{id}`), and set `SCHED_USER_EXP` and `SCHED_USER_EXP_DELETE` on Rauthy.
+3. Make sure the activation relay is configured (`ACTIVATION_RELAY_URL`, `ACTIVATION_RELAY_KEY`); it swallows Rauthy's own setup mail and holds the token for 24 hours, so a student must set the password within a day (after that, "Forgot password" works).
+4. Set `LHD_STUDENT_SIGNUP=1`, then deploy. Setting it back to anything else stops new student sign-ups and makes the student setup and confirm pages unavailable; "Forgot password" still clears the expiry.
+
+Tests: `node --test signup/student.test.mjs` (fake Rauthy, fake D1; includes a test that runs the ordinary flow through the whole handler with the mode off and with the conditions unmet and compares every response and row).
