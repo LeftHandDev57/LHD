@@ -62,6 +62,25 @@
           <h2>Signing in</h2>
           <p>bookSHelf&#8217;s only sign-in is your LeftHandDev account. It receives your account id, email and name (see <a href="/privacy#apps-get">what an app receives</a>). New accounts start as readers; the site admin can make an account a teacher. Authors and editors may also use a team login key or PIN, which bookSHelf stores only as a hash.</p>
 
+          <h2 id="students">Students and classes</h2>
+          <p>A student 13 or older can join their teacher&#8217;s class in bookSHelf. On the tutor page they type the class code their teacher gave them and their first and last name, then sign in with their LeftHandDev account.</p>
+          <p>For each student in a class, bookSHelf keeps:</p>
+          <ul>
+            <li>the LeftHandDev account id (a random code, not the email);</li>
+            <li>the first and last name the student typed;</li>
+            <li>which class they joined, with which code, and when;</li>
+            <li>how many tutor questions they asked each day.</li>
+          </ul>
+          <p>Like every bookSHelf account, a student&#8217;s account also receives their email address from LeftHandDev so they can sign in. The teacher never sees it.</p>
+          <ul>
+            <li><strong>The teacher of the class</strong> sees each student&#8217;s name and when they joined, and can remove a student. Removing deletes the class membership and the stored name.</li>
+            <li><strong>The AI tutor</strong>: a student in a class can ask 20 questions a day. Each question goes to Cloudflare Workers AI, or to ollama.com if that is unavailable, without the student&#8217;s name or email. The conversation itself stays in the student&#8217;s browser.</li>
+            <li>Nobody else sees a student&#8217;s class or name. Students pay nothing.</li>
+          </ul>
+          <p class="owner review">This whole section describes the Phase 16 build (the class code and name on the tutor page, the teacher&#8217;s roster and Remove, the 20-a-day cap for signed-in students). Publish only once it is live.</p>
+          <p class="owner review">Before real students use the tutor: confirm whether question text is logged anywhere on the server (not yet checked in the code), and counsel&#8217;s yes on named students using an AI tutor and on naming Cloudflare and ollama.com as the AI providers.</p>
+          <p class="owner review">Full first and last name is the owner&#8217;s choice; first name and last initial is the smaller alternative if counsel or the district prefers it.</p>
+
           <h2>What bookSHelf keeps</h2>
           <ul>
             <li><strong>Your notes</strong>: highlights, ink and notes you save on pages and slides, tied to your account and the book. Only you can read them, and you can delete them by page or by book.</li>
