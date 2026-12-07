@@ -461,7 +461,9 @@ test('GET on the confirm page changes nothing; only the POST confirms, once, and
   assert.match(html, /<button>Confirm email<\/button>/);
   assert.match(html, /\/signup\/confirm\.js/);
   assert.equal((await app.get('/signup/confirm.js')).status, 200);
-  assert.equal(puts(), before, 'GET never calls Rauthy');
+  assert.equal((await app.get('/signup/confirm?code=' + code)).status, 200);
+  assert.equal((await app.get('/signup/confirm?code=' + code, site)).status, 200);
+  assert.equal(puts(), before, 'GET never calls Rauthy, even with the code in the query');
   const [user] = app.state.users.values();
   assert.equal(user.email_verified, false);
   assert.ok(user.user_expires);
