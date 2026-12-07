@@ -160,3 +160,10 @@ export function decorateUpstream(markup, rawWasmSize) {
       `The first visit takes longest: the mail program (about 15 MB) downloads once and stays in this browser.</div></div></div>`);
   return { markup: decorated, decorated: true };
 }
+
+// Give every <script> in a page the page nonce, except ones that already carry a nonce (such as the
+// switcher snippet). A script with two nonce attributes is a duplicate-attribute parse error, and the CSP
+// spec then treats it as "not nonceable", so the browser refuses to run it.
+export function addNonce(markup, nonce) {
+  return markup.replace(/<script(?=[\s>])(?![^>]*\snonce=)/g, `<script nonce="${nonce}"`);
+}

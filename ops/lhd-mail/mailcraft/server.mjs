@@ -5,7 +5,7 @@ import { createServer } from 'node:http';
 import { join } from 'node:path';
 import * as oidc from 'openid-client';
 import {
-  MAX_APP_PASSWORDS, cleanCredentialId, cleanDescription, confirmMailbox, decorateUpstream, escapeHtml, loadConfig, securityHeaders,
+  MAX_APP_PASSWORDS, addNonce, cleanCredentialId, cleanDescription, confirmMailbox, decorateUpstream, escapeHtml, loadConfig, securityHeaders,
   switcherMarkup,
 } from './lib.mjs';
 
@@ -360,11 +360,11 @@ function mailPage(res, session) {
 </style></head>`)
     .replace('<body>', `<body><header id="lhd-mail-header"><strong>${escapeHtml(title)}</strong>
 <nav><a href="/apps">Mail apps</a><form id="lhd-sign-out" method="post" action="/auth/sign-out"><button>Sign out</button></form>${switcher.placeholder}</nav></header>
-<script>const hostedMailbox = ${account};\n${bridge}\n${progress}</script>`)
-    .replaceAll('<script', `<script nonce="${nonce}"`)
-    .replace('</body>', `${switcher.tag}</body>`);
+<script>const hostedMailbox = ${account};\n${bridge}\n${progress}</script>`);
+  // Nonce every script once; the switcher snippet already has one (see addNonce).
+  const page = addNonce(markup, nonce).replace('</body>', `${switcher.tag}</body>`);
   // The hosted account is installed before Trunk's module starts WASM.
-  html(res, nonce, 200, markup);
+  html(res, nonce, 200, page);
 }
 
 function boundSession(req, session) {

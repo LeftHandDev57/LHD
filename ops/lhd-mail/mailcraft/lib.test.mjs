@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   cleanCredentialId, cleanDescription, confirmMailbox, decorateUpstream, loadConfig, profileAllowed, securityHeaders, switcherMarkup,
-  FRAMED_REMOVE,
+  FRAMED_REMOVE, addNonce,
 } from './lib.mjs';
 
 const env = {
@@ -145,4 +145,18 @@ test('the app switcher is only loaded as a pinned release with its hash', () => 
   assert.throws(() => loadConfig({ ...env, MAIL_SWITCHER_SRC: 'https://lefthanddev.com/switcher/v1.2.0.js' }), /sha384/);
   assert.throws(() => loadConfig({ ...env, MAIL_SWITCHER_SRC: 'https://lefthanddev.com/switcher/v1.2.0.js', MAIL_SWITCHER_INTEGRITY: 'sha256-abc' }), /sha384/);
   assert.match(switcherMarkup(pinned, 'n', '"><script>').placeholder, /data-email="&quot;&gt;&lt;script&gt;"/);
+});
+
+test('every script gets the page nonce exactly once (a duplicate nonce makes the browser refuse the script)', () => {
+  const hash = 'sha384-' + 'A'.repeat(64);
+  const pinned = loadConfig({ ...env, MAIL_SWITCHER_SRC: 'https://lefthanddev.com/switcher/v1.2.0.js', MAIL_SWITCHER_INTEGRITY: hash });
+  const { placeholder } = switcherMarkup(pinned, 'N', 'ada@lefthanddev.com');
+  const page = `<head><script type="module">import x</script></head><body><nav>${placeholder}</nav><script>const a = 1;</script><scripted-not-a-tag></scripted-not-a-tag></body>`;
+  const out = addNonce(page, 'N');
+  const tags = out.match(/<script\b[^>]*>/g);
+  assert.equal(tags.length, 3);
+  for (const tag of tags) assert.equal((tag.match(/\snonce=/g) || []).length, 1, tag);
+  assert.match(out, /<script nonce="N" type="module">/);
+  assert.match(out, /<script nonce="N">if \(window\.top !== window\.self\)/);
+  assert.match(out, /<scripted-not-a-tag>/);
 });
