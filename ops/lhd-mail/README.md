@@ -12,6 +12,29 @@ LeftHandDev Mail is MailCraft signed in with a LeftHandDev account, running agai
 - **Inside the Drive.** The pages may be framed only by the origins listed in `MAIL_FRAME_ANCESTORS`. LeftHandDev sign-in pages cannot be framed, so a framed page signs in through a popup and reloads when the popup reports back. The Drive and mail hosts share a site, so the session cookie works in the frame.
 - Plain mailbox passwords stop working once the directory is on. App passwords, API keys and the recovery administrator keep working, and inbound mail is unaffected.
 
+## Group mailboxes
+
+A person who belongs to a group mailbox on the mail server sees it under their own mailbox, as a separate
+account named "<group> (group)" with its own folders and unread counts. MailCraft reads only a session's
+primary account, so each group is offered as its own session at `/jmap-group/<id>/session` on this site: the
+mail server's session, fetched with the person's own token, reduced to that group and naming only the mail and
+submission capabilities. API, download and upload calls for it go through `/jmap-group/<id>/` to the mail
+server, still with the person's own token. This server holds no credential of its own for them.
+
+Rules the proxy enforces (each has a test and a mutation check):
+
+- The group id must be one of the token's own shared mail accounts, re-read from the mail server at least
+  every 60 seconds; the person's own account is never proxied.
+- API calls: only the methods MailCraft uses, only the core, mail and submission capabilities, and every
+  account id anywhere in a call must be the group's (no back-references to an account, no `createdIds`).
+- Downloads and uploads: only for the group's own account id in the path, no dot segments or encoded slashes,
+  only the `accept` query; uploads are limited in size.
+- Requests go only to the configured mail server; only the bearer and content headers are forwarded, and
+  only content headers come back. Logs carry fixed words, never a token, an address or mail.
+
+A member sends as the group's address: the mail server creates the group's identity when MailCraft asks for
+identities, and queues the message as the group. Without groups, the page is exactly as before.
+
 ## Settings
 
 All settings are environment variables. The client id, the group and the JMAP session URL go in the protected `.env` file next to `MAIL_OIDC_SECRET`. They are not committed here.

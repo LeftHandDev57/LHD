@@ -4,8 +4,9 @@ import { readdir, readFile, stat } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import * as oidc from 'openid-client';
+import { createGroupMail } from './groups.mjs';
 import {
-  MAX_APP_PASSWORDS, addNonce, cleanCredentialId, denialReason, cleanDescription, confirmMailbox, decorateUpstream, escapeHtml, loadConfig, securityHeaders,
+  MAX_APP_PASSWORDS, addNonce, cleanCredentialId, denialReason, hostedMailbox, cleanDescription, confirmMailbox, decorateUpstream, escapeHtml, loadConfig, securityHeaders,
   switcherMarkup,
 } from './lib.mjs';
 
@@ -50,6 +51,19 @@ async function jmapSession(token) {
   });
   if (!response.ok) throw Object.assign(new Error('Mailbox unavailable.'), { reason: 'mailbox-session-failed', status: response.status });
   return response.json();
+}
+
+const groupMail = createGroupMail({ jmap, siteOrigin: site.origin, log: (what, word) => console.warn(what, word) });
+const GROUPS_TTL = 5 * 60 * 1000;
+
+// The person's group mailboxes for the page, found with their own token; cached on the session briefly.
+async function groupsFor(session) {
+  if (session.groupsAt > Date.now() - GROUPS_TTL) return session.groups;
+  let groups = [];
+  try { groups = await groupMail.discover(await accessToken(session)); } catch { groups = []; }
+  session.groups = groups;
+  session.groupsAt = Date.now();
+  return groups;
 }
 
 async function mailboxFor(config, token, subject) {
@@ -345,13 +359,11 @@ const assetTypes = {
 const bridge = await readFile(new URL('./bridge.js', import.meta.url), 'utf8');
 const progress = await readFile(new URL('./progress.js', import.meta.url), 'utf8');
 
-function mailPage(res, session) {
+function mailPage(res, session, groups = []) {
   const nonce = id();
   const switcher = switcherMarkup(settings, nonce, session.email);
-  const account = JSON.stringify({
-    email: session.email, session: jmap.href, bearer: true, name: title,
-    binding: session.binding,
-  }).replaceAll('<', '\\u003c');
+  // Group mailboxes (if any) follow the person's own; with none, the page is exactly as before.
+  const account = JSON.stringify(hostedMailbox(session, groups, { title, jmapHref: jmap.href, siteOrigin: site.origin })).replaceAll('<', '\\u003c');
   const markup = upstreamHtml.replace('<title>MailCraft</title>', `<title>${escapeHtml(title)}</title>`)
     .replace('</head>', `<style>
 #lhd-mail-header { height: 42px; display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 0 1rem; font: 14px system-ui, sans-serif }
@@ -388,6 +400,10 @@ const server = createServer(async (req, res) => {
       return send(res, 403, 'Use the mail page to continue.');
     }
 
+    if (path.startsWith('/jmap-group/')) {
+      await groupMail.handle(req, res, url);
+      return;
+    }
     if (req.method === 'GET' && path === '/healthz') {
       return json(res, 200, { configured: Boolean(secret) });
     }
@@ -496,7 +512,7 @@ const server = createServer(async (req, res) => {
     if (req.method === 'GET' && path === '/') {
       if (!session) return landing(res, 200);
       if (url.search !== '?empty' && url.search !== '?empty&webgl') return redirect(res, '/?empty');
-      return mailPage(res, session);
+      return mailPage(res, session, await groupsFor(session));
     }
     const file = path.slice(1);
     const type = assetTypes[file.split('.').pop()];

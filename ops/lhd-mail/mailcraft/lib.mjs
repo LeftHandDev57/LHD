@@ -188,3 +188,135 @@ export function denialReason(error) {
   const parts = [word(error?.reason), word(error?.code), word(error?.error), status].filter(Boolean);
   return parts.length ? parts.join(' ') : (word(error?.name) ?? 'Error');
 }
+
+// ---- Group mailboxes -------------------------------------------------------------------------------------------
+// MailCraft reads mail from the session's PRIMARY mail account only, and wants every URL of a session on the
+// session's own origin. So each group mailbox the person belongs to is offered as its own session at
+// /jmap-group/<id>/session on this site: the real session fetched with the person's own bearer token, reduced
+// to that one group account, with the API, download and upload URLs pointing back through /jmap-group/<id>/.
+// Those forward to the mail server unchanged, still with the person's own token; the mail server decides access.
+
+export const GROUP_PREFIX = '/jmap-group/';
+const ACCOUNT_ID = /^[a-z0-9]{1,24}$/;
+const MAIL = 'urn:ietf:params:jmap:mail';
+
+// The group accounts a session offers: shared with the person, holding mail. Own account excluded.
+export function groupAccountIds(session) {
+  return Object.entries(session?.accounts ?? {})
+    .filter(([id, account]) => ACCOUNT_ID.test(id) && account?.isPersonal === false && account?.accountCapabilities?.[MAIL])
+    .map(([id]) => id);
+}
+
+// Rewrite the real session (from jmapBase, e.g. https://smtp.example/jmap/) into a session for one group,
+// served under proxyBase (e.g. https://mail.example/jmap-group/<id>/). Returns null when the id is not one of
+// the session's group accounts or the session's URLs are not under jmapBase.
+export function groupSession(session, groupId, jmapBase, proxyBase) {
+  if (!groupAccountIds(session).includes(groupId)) return null;
+  const rebase = value => (typeof value === 'string' && value.startsWith(jmapBase) ? proxyBase + value.slice(jmapBase.length) : null);
+  const apiUrl = rebase(session.apiUrl);
+  const downloadUrl = rebase(session.downloadUrl);
+  const uploadUrl = rebase(session.uploadUrl);
+  if (!apiUrl || !downloadUrl || !uploadUrl) return null;
+  const account = session.accounts[groupId];
+  const primaryAccounts = {};
+  for (const capability of Object.keys(session.primaryAccounts ?? {})) {
+    if (account.accountCapabilities?.[capability]) primaryAccounts[capability] = groupId;
+  }
+  if (!primaryAccounts['urn:ietf:params:jmap:mail']) return null;
+  const allowed = obj => Object.fromEntries(Object.entries(obj ?? {}).filter(([k]) => GROUP_CAPABILITIES.includes(k)));
+  return {
+    capabilities: allowed(session.capabilities),
+    accounts: { [groupId]: { ...account, accountCapabilities: allowed(account.accountCapabilities) } },
+    primaryAccounts: allowed(primaryAccounts),
+    username: session.username, apiUrl, downloadUrl, uploadUrl, state: session.state,
+  };
+}
+
+// /jmap-group/<id>/<rest>: which group, and which kind of call. Anything else is refused.
+export function parseGroupPath(path) {
+  if (!path.startsWith(GROUP_PREFIX)) return null;
+  const [id, ...rest] = path.slice(GROUP_PREFIX.length).split('/');
+  if (!ACCOUNT_ID.test(id)) return null;
+  const tail = rest.join('/');
+  if (tail === 'session') return { id, kind: 'session', upstream: null };
+  if (tail === '') return { id, kind: 'api', upstream: '' };
+  // download/{accountId}/{blobId}/{name}, upload/{accountId}/ : only for this same group account
+  if ((rest[0] === 'download' && rest.length === 4) || (rest[0] === 'upload' && rest.length === 3 && rest[2] === '')) {
+    if (rest[1] !== id || rest.slice(1).some(part => part === '.' || part === '..' || /%(2f|5c|2e)/i.test(part) || !/^[\w.%~-]*$/.test(part))) return null;
+    return { id, kind: rest[0], upstream: tail };
+  }
+  return null;
+}
+
+// What a group session may do: exactly the calls MailCraft's client makes, under the capabilities it needs.
+export const GROUP_CAPABILITIES = ['urn:ietf:params:jmap:core', 'urn:ietf:params:jmap:mail', 'urn:ietf:params:jmap:submission'];
+export const GROUP_METHODS = new Set(['Core/echo', 'Mailbox/get', 'Email/get', 'Email/query', 'Email/set', 'Email/import',
+  'EmailSubmission/set', 'Identity/get', 'Thread/get']);
+
+// Why an API request through a group session is refused, as a fixed word, or null when it may go.
+// Every account named anywhere in a call (at any depth: accountId, fromAccountId, ...) must be this group;
+// a back-reference that would supply an account id is refused; every call but Core/echo must name one.
+export function groupApiProblem(request, groupId) {
+  if (!request || typeof request !== 'object' || Array.isArray(request)) return 'not-an-object';
+  if (!Array.isArray(request.using) || !request.using.every(c => GROUP_CAPABILITIES.includes(c))) return 'capability-not-allowed';
+  if (!Array.isArray(request.methodCalls) || !request.methodCalls.length || request.methodCalls.length > 64) return 'bad-method-calls';
+  if (request.createdIds !== undefined) return 'created-ids-not-allowed';
+  for (const call of request.methodCalls) {
+    if (!Array.isArray(call) || call.length !== 3 || typeof call[0] !== 'string' || typeof call[2] !== 'string') return 'bad-method-call';
+    const [name, args] = call;
+    if (!GROUP_METHODS.has(name)) return 'method-not-allowed';
+    if (!args || typeof args !== 'object' || Array.isArray(args)) return 'bad-arguments';
+    let named = 0;
+    let problem = null;
+    const walk = (value, depth) => {
+      if (problem || value === null || typeof value !== 'object') return;
+      if (depth > 12) { problem = 'too-deep'; return; }
+      for (const [key, inner] of Object.entries(value)) {
+        const bare = key.startsWith('#') ? key.slice(1) : key;
+        if (/accountid$/i.test(bare)) {
+          if (key.startsWith('#')) { problem = 'account-back-reference'; return; }
+          if (inner !== groupId) { problem = 'other-account'; return; }
+          named += 1;
+        }
+        walk(inner, depth + 1);
+      }
+    };
+    walk(args, 0);
+    if (problem) return problem;
+    if (!named && name !== 'Core/echo') return 'no-account-named';
+  }
+  return null;
+}
+
+export function apiRequestStaysInGroup(request, groupId) {
+  return groupApiProblem(request, groupId) === null;
+}
+
+// The accounts handed to MailCraft: the person's own first, then each group by name.
+export function mailAccounts(own, groups, title, siteOrigin) {
+  const sorted = [...groups].sort((a, b) => a.email.localeCompare(b.email));
+  return [
+    { email: own.email, session: own.session, bearer: true, name: title },
+    ...sorted.map(group => ({
+      email: group.email, bearer: true, name: `${group.email.split('@')[0]} (group)`,
+      session: `${siteOrigin}${GROUP_PREFIX}${group.id}/session`,
+    })),
+  ];
+}
+
+// What the page hands the bridge: the person's own mailbox exactly as before, plus `groups` only when there are some.
+export function hostedMailbox({ email, binding }, groups, { title, jmapHref, siteOrigin }) {
+  const hosted = { email, session: jmapHref, bearer: true, name: title, binding };
+  if (groups.length) hosted.groups = mailAccounts(hosted, groups, title, siteOrigin).slice(1);
+  return hosted;
+}
+
+// The mail-server URL a proxied call goes to: always under the configured JMAP base, or null. A second guard
+// behind parseGroupPath, so no path can ever point the proxy at another host or another part of the server.
+export function upstreamUrl(jmapBase, upstream) {
+  if (typeof upstream !== 'string' || /^[a-z][a-z0-9+.-]*:|^\/\/|\\/i.test(upstream)) return null;
+  let target;
+  try { target = new URL(upstream, jmapBase); } catch { return null; }
+  const base = new URL(jmapBase);
+  return target.origin === base.origin && target.pathname.startsWith(base.pathname) && !target.username && !target.password ? target : null;
+}
