@@ -97,8 +97,20 @@ test('an API request through a group session may only name that group account, a
     'bad-envelope ': [send({ identityId: 'i', emailId: 'e', envelope: { mailFrom: { email: 'social-archive@example.test' }, rcptTo: [{ email: 'a@b.test', parameters: { NOTIFY: 'x' } }] } }), 'RCPT parameters'],
     'submission-key-not-allowed': [send({ identityId: 'i', emailId: 'e', extra: 1 })],
     'submission-update-not-allowed': [req([['EmailSubmission/set', { accountId: 'y', update: { s1: { envelope: {} } } }, 'a']], [CORE, MAIL, SUB])],
+    'envelope-required': [send({ identityId: 'i', emailId: 'e' }), 'no envelope: the sender would come from the message headers'],
+    'envelope-required ': [send({ identityId: 'i', emailId: 'e', envelope: null }), 'null envelope'],
+    'bad-envelope  ': [send({ identityId: 'i', emailId: 'e', envelope: { mailFrom: { email: 'social-archive@example.test' }, rcptTo: [{ email: 'not an address' }] } }), 'recipient not an address'],
+    'bad-envelope   ': [send({ identityId: 'i', emailId: 'e', envelope: { mailFrom: { email: 'social-archive@example.test' }, rcptTo: Array.from({ length: 1001 }, (_, i) => ({ email: `r${i}@b.test` })) } }), 'over 1000 recipients'],
+    'bad-envelope    ': [send({ identityId: 'i', emailId: 'e', envelope: { mailFrom: { email: 'social-archive@example.test' }, rcptTo: [{ email: 'a@b.test' }], extra: 1 } }), 'extra envelope key'],
+    'bad-envelope     ': [send({ identityId: 'i', emailId: 'e', envelope: { mailFrom: { email: 'social-archive@example.test', name: 'x' }, rcptTo: [{ email: 'a@b.test' }] } }), 'extra mailFrom key'],
+    'bad-envelope      ': [send({ identityId: 'i', emailId: 'e', envelope: { mailFrom: { email: 'social-archive@example.test' }, rcptTo: [{ email: 'a@b.test', extra: 1 }] } }), 'extra rcptTo key'],
+    'other-account    ': [req([['Email/query', { accountId: 'y', filter: { '\uff41\uff43\uff43\uff4f\uff55\uff4e\uff54\uff29\uff44': 'f' } }, 'a']]), 'fullwidth key (needs NFKD)'],
   };
   for (const [want, [request, label]] of Object.entries(cases)) assert.equal(groupApiProblem(request, 'y', G), want.trim(), label ?? want);
+  const kitchen = send({ identityId: 'i', emailId: 'e', envelope: { mailFrom: { email: '\u212aitchen@example.test' }, rcptTo: [{ email: 'a@b.test' }] } });
+  assert.equal('\u212aitchen@example.test'.toLowerCase(), 'kitchen@example.test', 'the lookalike does fold to the group');
+  assert.equal(groupApiProblem(kitchen, 'y', { groupEmail: 'kitchen@example.test' }), 'envelope-sender-not-the-group', 'Kelvin-sign sender refused');
+  assert.equal(groupApiProblem(send({ identityId: 'i', emailId: 'e', envelope: { mailFrom: { email: 'Kitchen@example.test' }, rcptTo: [{ email: 'a@b.test' }] } }), 'y', { groupEmail: 'kitchen@example.test' }), null, 'plain case difference is fine');
   const dup = JSON.parse('{"using":["urn:ietf:params:jmap:core","urn:ietf:params:jmap:mail"],"methodCalls":[["Email/get",{"accountId":"f","accountId":"y"},"a"]]}');
   assert.equal(groupApiProblem(dup, 'y'), null, 'duplicate keys: the proxy forwards its own re-serialised JSON, so only "y" is sent');
   assert.equal(JSON.stringify(dup).match(/accountId/g).length, 1);
@@ -149,25 +161,29 @@ test('the proxy target is always under the configured mail server, whatever the 
   }
 });
 
-test('only tokens this server issued to a session pass: the current one and the one before it', () => {
+test('only tokens this server issued to a session pass: current and previous, until expiry, never after a refusal', () => {
   const index = createTokenIndex();
-  assert.equal(index.lookup('t1'), null);
-  index.issue('s1', 't1');
-  assert.equal(index.lookup('t1'), 's1');
-  index.issue('s1', 't2');
-  assert.equal(index.lookup('t2'), 's1', 'new token');
-  assert.equal(index.lookup('t1'), 's1', 'previous token, for a refresh in flight');
-  index.issue('s1', 't3');
-  assert.equal(index.lookup('t1'), null, 'older tokens are dropped');
-  assert.equal(index.lookup('t2'), 's1');
-  index.issue('s2', 'u1');
-  assert.equal(index.lookup('u1'), 's2');
-  assert.equal(index.size(), 3);
+  const T = 1000;
+  assert.equal(index.lookup('t1', T), null);
+  index.issue('s1', 't1', T + 300);
+  assert.equal(index.lookup('t1', T), 's1');
+  assert.equal(index.lookup('t1', T + 300), null, 'expired');
+  index.issue('s1', 't2', T + 600);
+  assert.equal(index.lookup('t2', T), 's1', 'new token');
+  assert.equal(index.lookup('t1', T), 's1', 'previous token, for a refresh in flight');
+  index.issue('s1', 't3', T + 900);
+  assert.equal(index.lookup('t1', T), null, 'older tokens are dropped');
+  assert.equal(index.lookup('t2', T), 's1');
+  index.drop('t2');
+  assert.equal(index.lookup('t2', T), null, 'refused by the mail server: never again');
+  assert.equal(index.lookup('t3', T), 's1', 'the current token is unaffected');
+  index.issue('s2', 'u1', T + 300);
+  assert.equal(index.lookup('u1', T), 's2');
+  assert.equal(index.size(), 2);
   index.forget('s1');
   assert.equal(index.size(), 1, 'memory freed on sign-out');
-  assert.equal(index.lookup('t3'), null, 'gone after sign-out');
-  assert.equal(index.lookup('t2'), null);
-  assert.equal(index.lookup('u1'), 's2', 'other sessions untouched');
+  assert.equal(index.lookup('t3', T), null, 'gone after sign-out');
+  assert.equal(index.lookup('u1', T), 's2', 'other sessions untouched');
 });
 
 test('the page waits for group discovery only briefly', async () => {

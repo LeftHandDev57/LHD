@@ -24,17 +24,24 @@ server, still with the person's own token. This server holds no credential of it
 Rules the proxy enforces (each has a test and a mutation check):
 
 - Only bearer tokens this server issued to a signed-in session (its current token or the one before it) are
-  accepted; MailCraft sends no cookies, so this, not a cookie, ties a request to a session. Any other bearer
-  is refused before anything reaches the mail server, so the profile gate always comes first.
+  accepted, each only until it expires, and never again once the mail server has refused it. MailCraft sends
+  no cookies, so this, not a cookie, ties a request to a session. Any other bearer is refused before anything
+  reaches the mail server, so the profile gate always comes first.
 - The group must be one this server found for that session with its token, and one of the token's own
   shared mail accounts, re-read from the mail server at least every 60 seconds; the own account is never
   proxied. A few requests per session at once.
 - API calls: only the methods MailCraft uses, each with its own argument allowlist; `using` must name core
   and mail and nothing beyond core, mail and submission. Every call names the group as its top-level
-  `accountId`, and nothing else at any depth may name an account (lookalike keys included). No
-  back-references to an account, no `createdIds`, at most 64 calls, nesting at most 12 deep.
-- Submissions: only the email, the identity and an envelope whose sender is the group's own address and
-  whose recipients are plain addresses (MailCraft sends Bcc recipients this way). A group not allowed to send
+  `accountId`, and nothing else at any depth may name an account. "Name an account" is checked after Unicode
+  compatibility folding and lower-casing (so `ａｃｃｏｕｎｔＩｄ` or `Account_ID` count); a Cyrillic or Greek
+  homoglyph is not folded, which is harmless because the mail server matches argument names byte for byte
+  and the top-level arguments are allowlisted. No back-references to an account, no `createdIds`, at most 64
+  calls, nesting at most 12 deep. Duplicate JSON keys are collapsed (last one wins) when the proxy parses the
+  request, and it forwards its own re-serialised JSON, so the mail server only ever sees the checked value.
+- Submissions: only the email, the identity and an envelope, which is required (without it the mail server
+  would take the sender from the message's own headers). The envelope's sender must be exactly the group's own
+  address, in plain ASCII (so a lookalike such as a Kelvin sign cannot fold into it), and its recipients plain
+  addresses with no parameters, at most 1000 (MailCraft sends Bcc recipients this way). A group not allowed to send
   (`MAIL_SENDING_ACCOUNTS`) is offered no submission at all.
 - Downloads and uploads: only for the group's own account id in the path, no dot segments or encoded slashes,
   only a clean `accept` value; uploads are limited in size and pass only a plain content type.
@@ -42,6 +49,8 @@ Rules the proxy enforces (each has a test and a mutation check):
   headers are forwarded, and only content headers come back. Logs carry fixed words, never a token, an
   address or mail.
 - The page waits at most 1.5 s for group discovery; a slower answer is used on the next load.
+- An upstream call ends when the browser goes away, so an abandoned request frees its slot at once; an
+  unreachable mail server is answered with 502.
 
 A member sends as the group's address: the mail server creates the group's identity when MailCraft asks for
 identities, and queues the message as the group. Without groups, the page is exactly as before.

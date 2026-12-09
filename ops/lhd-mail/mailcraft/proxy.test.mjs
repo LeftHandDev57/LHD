@@ -15,12 +15,13 @@ const TOKEN_B = 'nogroup-token-bbbbbbbbbbbbbbbb';  // in no group
 async function standIn() {
   const seen = [];
   const members = { [TOKEN_A]: ['y'], [TOKEN_B]: [] };
-  const up = { redirect: null, slow: 0 };
+  const up = { redirect: null, slow: 0, rejectApi: false };
   const server = createServer(async (req, res) => {
     const chunks = []; for await (const c of req) chunks.push(c);
     const token = (req.headers.authorization ?? '').replace(/^Bearer /, '');
     seen.push({ method: req.method, url: req.url, headers: req.headers, body: Buffer.concat(chunks).toString() });
     if (!(token in members)) { res.writeHead(401); res.end(); return; }
+    if (up.rejectApi && req.url === '/jmap/' && req.method === 'POST') { res.writeHead(401); res.end(); return; }
     if (up.redirect && req.url === '/jmap/' && req.method === 'POST') { res.writeHead(302, { Location: up.redirect }); res.end(); return; }
     const base = `http://127.0.0.1:${server.address().port}/jmap/`;
     if (req.url === '/jmap/session') {
@@ -215,7 +216,7 @@ test('the proxy never follows a redirect from the mail server', async () => {
     await p.call('GET', '/jmap-group/y/session', { token: TOKEN_A });
     up.up.redirect = `http://127.0.0.1:${evil.address().port}/steal`;
     const r = await p.call('POST', '/jmap-group/y/', { token: TOKEN_A, body: { using: ['urn:ietf:params:jmap:core', MAIL], methodCalls: [['Mailbox/get', { accountId: 'y' }, 'a']] } });
-    assert.notEqual(r.status, 200);
+    assert.equal(r.status, 502, 'an upstream failure is answered 502');
     assert.equal(evilHits, 0);
   } finally { p.server.close(); up.server.close(); evil.close(); }
 });
@@ -252,5 +253,49 @@ test('a group is proxied only once the server found it for this session with thi
     const r = await p.call('GET', '/jmap-group/y/session', { token: TOKEN_A });
     assert.equal(r.status, 404, 'the real session has y, but discovery for this session did not list it');
     assert.ok(p.logs.at(-1).endsWith('not-a-group-of-this-session'));
+  } finally { p.server.close(); up.server.close(); }
+});
+
+test('a failed or abandoned request frees its slot', async () => {
+  const up = await standIn(); const p = await proxy({ jmap: up.jmap, maxInFlight: 1 });
+  try {
+    await p.call('GET', '/jmap-group/y/session', { token: TOKEN_A });
+    up.up.redirect = 'http://127.0.0.1:9/never';
+    const body = { using: ['urn:ietf:params:jmap:core', MAIL], methodCalls: [['Mailbox/get', { accountId: 'y' }, 'a']] };
+    assert.equal((await p.call('POST', '/jmap-group/y/', { token: TOKEN_A, body })).status, 502);
+    up.up.redirect = null;
+    assert.equal((await p.call('POST', '/jmap-group/y/', { token: TOKEN_A, body })).status, 200, 'slot freed after a failure');
+    // Abandoned: the browser goes away while the mail server is slow; the slot must free long before its timeout.
+    up.up.slow = 3000;
+    const port = p.server.address().port;
+    await new Promise(resolve => {
+      const r = httpRequest({ host: '127.0.0.1', port, method: 'GET', path: '/jmap-group/y/download/y/b1/x', headers: { Authorization: 'Bearer ' + TOKEN_A } });
+      r.on('error', () => resolve());
+      r.end();
+      setTimeout(() => { r.destroy(); resolve(); }, 150);
+    });
+    await new Promise(r => setTimeout(r, 100));
+    up.up.slow = 0;
+    const t0 = Date.now();
+    const next = await p.call('GET', '/jmap-group/y/download/y/b1/x', { token: TOKEN_A });
+    assert.equal(next.status, 200, 'slot freed when the browser went away');
+    assert.ok(Date.now() - t0 < 2000);
+  } finally { p.server.close(); up.server.close(); }
+});
+
+test('a token the mail server refuses is reported once and never forwarded again', async () => {
+  const up = await standIn();
+  const rejectedHashes = [];
+  const index = new Map(Object.entries(SESSIONS));
+  const p = await proxy({ jmap: up.jmap, sessionForToken: h => index.get(h) ?? null, tokenRejected: h => { rejectedHashes.push(h); index.delete(h); } });
+  try {
+    await p.call('GET', '/jmap-group/y/session', { token: TOKEN_A });
+    up.up.rejectApi = true;
+    const body = { using: ['urn:ietf:params:jmap:core', MAIL], methodCalls: [['Mailbox/get', { accountId: 'y' }, 'a']] };
+    assert.equal((await p.call('POST', '/jmap-group/y/', { token: TOKEN_A, body })).status, 401);
+    assert.deepEqual(rejectedHashes, [tokenHash(TOKEN_A)]);
+    const before = up.seen.length;
+    for (let i = 0; i < 40; i += 1) assert.equal((await p.call('POST', '/jmap-group/y/', { token: TOKEN_A, body })).status, 401);
+    assert.equal(up.seen.length, before, '40 retries, 0 upstream calls');
   } finally { p.server.close(); up.server.close(); }
 });

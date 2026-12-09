@@ -17,7 +17,7 @@ export function tokenHash(token) {
   return createHash('sha256').update(token).digest('hex');
 }
 
-export function createGroupMail({ jmap, siteOrigin, sessionForToken = () => null, fetchImpl = fetch, now = Date.now, log = () => {},
+export function createGroupMail({ jmap, siteOrigin, sessionForToken = () => null, tokenRejected = () => {}, fetchImpl = fetch, now = Date.now, log = () => {},
   apiLimit = API_LIMIT, uploadLimit = UPLOAD_LIMIT, maxInFlight = 6 }) {
   const inFlight = new Map();                          // MailCraft session key -> requests under way
   const jmapBase = new URL('./', jmap).href;           // e.g. https://smtp.example/jmap/
@@ -115,8 +115,12 @@ export function createGroupMail({ jmap, siteOrigin, sessionForToken = () => null
     const busy = inFlight.get(owner.key) ?? 0;
     if (busy >= maxInFlight) return refuse(res, 429, 'too-many-at-once'), true;
     inFlight.set(owner.key, busy + 1);
+    // An upstream call ends when the browser goes away, so a closed request frees its slot at once.
+    const closed = new AbortController();
+    res.on('close', () => closed.abort());
     try {
-      return await forward(req, res, url, route, token, group, owner.canSend(group.email));
+      const answered = await forward(req, res, url, route, token, group, owner.canSend(group.email), closed.signal);
+      return answered;
     } catch {
       // Upstream unreachable, a redirect (never followed), a timeout: answer, never hang.
       if (!res.headersSent) return refuse(res, 502, 'upstream-failed'), true;
@@ -128,9 +132,12 @@ export function createGroupMail({ jmap, siteOrigin, sessionForToken = () => null
     }
   }
 
-  async function forward(req, res, url, route, token, group, allowSubmission) {
+  async function forward(req, res, url, route, token, group, allowSubmission, closedSignal) {
+    const signal = ms => AbortSignal.any([closedSignal, AbortSignal.timeout(ms)]);
+    // The mail server refused the bearer: remember it, so it never reaches the mail server again.
+    const rejected = status => { if (status === 401) tokenRejected(tokenHash(token)); };
     let session;
-    try { session = await realSession(token); } catch (error) { return refuse(res, error.status === 401 ? 401 : 502, error.reason ?? 'session-failed'), true; }
+    try { session = await realSession(token); } catch (error) { rejected(error.status); return refuse(res, error.status === 401 ? 401 : 502, error.reason ?? 'session-failed'), true; }
     if (!groupAccountIds(session).includes(route.id)) return refuse(res, 404, 'not-a-group-of-this-token'), true;
     const proxyBase = `${siteOrigin}${GROUP_PREFIX}${route.id}/`;
 
@@ -153,10 +160,11 @@ export function createGroupMail({ jmap, siteOrigin, sessionForToken = () => null
       const problem = groupApiProblem(request, route.id, { groupEmail: group.email, allowSubmission });
       if (problem) return refuse(res, 403, problem), true;
       const upstream = await fetchImpl(target, {
-        method: 'POST', redirect: 'error', signal: AbortSignal.timeout(30000),
+        method: 'POST', redirect: 'error', signal: signal(30000),
         headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json', Accept: 'application/json' },
         body: JSON.stringify(request),
       });
+      rejected(upstream.status);
       res.writeHead(upstream.status, { 'Content-Type': upstream.headers.get('content-type') ?? 'application/json' });
       res.end(Buffer.from(await upstream.arrayBuffer()));
       return true;
@@ -170,13 +178,14 @@ export function createGroupMail({ jmap, siteOrigin, sessionForToken = () => null
       }
       if (accept) target.searchParams.set('accept', accept);
       const upstream = await fetchImpl(target, {
-        redirect: 'error', signal: AbortSignal.timeout(120000), headers: { Authorization: 'Bearer ' + token },
+        redirect: 'error', signal: signal(120000), headers: { Authorization: 'Bearer ' + token },
       });
       const headers = {};
       for (const name of ['content-type', 'content-length', 'content-disposition']) {
         const value = upstream.headers.get(name);
         if (value) headers[name] = value;
       }
+      rejected(upstream.status);
       res.writeHead(upstream.status, headers);
       if (upstream.body) await pipeline(upstream.body, res); else res.end();
       return true;
@@ -188,10 +197,11 @@ export function createGroupMail({ jmap, siteOrigin, sessionForToken = () => null
     let body;
     try { body = await readBody(req, uploadLimit); } catch { return refuse(res, 413, 'upload-too-large'), true; }
     const upstream = await fetchImpl(target, {
-      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(120000),
+      method: 'POST', redirect: 'error', signal: signal(120000),
       headers: { Authorization: 'Bearer ' + token, 'Content-Type': typeof type === 'string' && /^[\w.+-]+\/[\w.+-]+$/.test(type) ? type : 'application/octet-stream' },
       body,
     });
+    rejected(upstream.status);
     res.writeHead(upstream.status, { 'Content-Type': upstream.headers.get('content-type') ?? 'application/json' });
     res.end(Buffer.from(await upstream.arrayBuffer()));
     return true;

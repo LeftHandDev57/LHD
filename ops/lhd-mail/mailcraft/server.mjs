@@ -4,9 +4,10 @@ import { readdir, readFile, stat } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import * as oidc from 'openid-client';
-import { createGroupMail, tokenHash } from './groups.mjs';
+import { createGroupMail } from './groups.mjs';
+import { createGroupAuth } from './groupauth.mjs';
 import {
-  MAX_APP_PASSWORDS, addNonce, cleanCredentialId, createTokenIndex, denialReason, hostedMailbox, sendingAllowed, within, cleanDescription, confirmMailbox, decorateUpstream, escapeHtml, loadConfig, securityHeaders,
+  MAX_APP_PASSWORDS, addNonce, cleanCredentialId, denialReason, hostedMailbox, within, cleanDescription, confirmMailbox, decorateUpstream, escapeHtml, loadConfig, securityHeaders,
   switcherMarkup,
 } from './lib.mjs';
 
@@ -53,18 +54,11 @@ async function jmapSession(token) {
   return response.json();
 }
 
-// Tokens this server handed to signed-in sessions; the group proxy accepts no other bearer.
-const issued = createTokenIndex();
-const byBinding = new Map();   // session.binding -> session (sessions also carry their cookie id as .id)
+// Ties proxied group requests to signed-in sessions by the bearer this server issued (see groupauth.mjs).
+const groupAuth = createGroupAuth({ sessions, live, settings });
 
-function sessionForToken(hash) {
-  const binding = issued.lookup(hash);
-  const session = binding && byBinding.get(binding);
-  if (!session || live(sessions, session.id) !== session) return null;
-  return { key: binding, groups: session.groups ?? [], canSend: email => sendingAllowed(settings, email) };
-}
-
-const groupMail = createGroupMail({ jmap, siteOrigin: site.origin, sessionForToken, log: (what, word) => console.warn(what, word) });
+const groupMail = createGroupMail({ jmap, siteOrigin: site.origin, sessionForToken: groupAuth.sessionForToken,
+  tokenRejected: groupAuth.tokenRejected, log: (what, word) => console.warn(what, word) });
 const GROUPS_TTL = 5 * 60 * 1000;
 const GROUPS_WAIT = 1500;
 
@@ -114,9 +108,7 @@ setInterval(() => {
   for (const map of [logins, sessions]) {
     for (const key of map.keys()) live(map, key);
   }
-  for (const [binding, session] of byBinding) {
-    if (sessions.get(session.id) !== session) { byBinding.delete(binding); issued.forget(binding); }
-  }
+  groupAuth.prune();
 }, 60_000).unref();
 
 function send(res, status, content, type = 'text/plain; charset=utf-8') {
@@ -224,7 +216,7 @@ function saveToken(session, tokens) {
   }
   session.access = tokens.access_token;
   session.refresh = tokens.refresh_token;
-  if (session.binding) issued.issue(session.binding, tokenHash(tokens.access_token));
+  groupAuth.tokenIssued(session, tokens.access_token, tokens.expires_in);
   session.refreshAt = Date.now() + Math.max(0, tokens.expires_in - 30) * 1000;
 }
 
@@ -466,7 +458,7 @@ const server = createServer(async (req, res) => {
         const newSession = { id: newId, email, subject: claim.sub, binding: id(), expires: Date.now() + sessionLifetime * 1000 };
         saveToken(newSession, tokens);
         sessions.set(newId, newSession);
-        byBinding.set(newSession.binding, newSession);
+        groupAuth.register(newSession);
         res.setHeader('Set-Cookie', [cookie(loginCookie, '', 0), cookie(sessionCookie, newId, sessionLifetime)]);
         return login.popup ? popupDone(res) : redirect(res, '/?empty');
       } catch (error) {

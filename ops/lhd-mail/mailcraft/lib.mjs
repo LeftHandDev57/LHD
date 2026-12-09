@@ -278,12 +278,16 @@ function submissionProblem(args, groupEmail) {
   for (const sub of Object.values(args.create ?? {})) {
     if (!sub || typeof sub !== 'object' || Array.isArray(sub)) return 'bad-submission';
     if (Object.keys(sub).some(k => !['emailId', 'identityId', 'envelope'].includes(k))) return 'submission-key-not-allowed';
+    // MailCraft always sends an envelope; without one the mail server would take the sender from the
+    // message's own From or Sender header, which this guard does not see.
     const envelope = sub.envelope;
-    if (envelope === undefined || envelope === null) continue;
+    if (envelope === undefined || envelope === null) return 'envelope-required';
     if (typeof envelope !== 'object' || Array.isArray(envelope) || Object.keys(envelope).some(k => !['mailFrom', 'rcptTo'].includes(k))) return 'bad-envelope';
     const from = envelope.mailFrom;
     if (!from || typeof from !== 'object' || Object.keys(from).some(k => !['email', 'parameters'].includes(k)) || (from.parameters ?? null) !== null) return 'bad-envelope';
-    if (!groupEmail || typeof from.email !== 'string' || from.email.toLowerCase() !== groupEmail.toLowerCase()) return 'envelope-sender-not-the-group';
+    // Plain ASCII only before comparing: case folding must not turn a lookalike (a Kelvin sign) into the group.
+    if (!groupEmail || typeof from.email !== 'string' || !/^[\x21-\x7e]+$/.test(from.email) ||
+        from.email.toLowerCase() !== groupEmail.toLowerCase()) return 'envelope-sender-not-the-group';
     if (!Array.isArray(envelope.rcptTo) || !envelope.rcptTo.length || envelope.rcptTo.length > 1000) return 'bad-envelope';
     for (const rcpt of envelope.rcptTo) {
       if (!rcpt || typeof rcpt !== 'object' || Object.keys(rcpt).some(k => !['email', 'parameters'].includes(k)) ||
@@ -382,21 +386,31 @@ export function upstreamUrl(jmapBase, upstream) {
 }
 
 // Which live MailCraft session issued a bearer token. The group proxy accepts only tokens this server handed
-// to a signed-in (gated) session: its current one and the one before it, so a refresh in flight still works.
+// to a signed-in (gated) session: its current one and the one before it (so a refresh in flight still works),
+// each only until it expires, and never again once the mail server has refused it.
 export function createTokenIndex() {
-  const byHash = new Map();      // hash -> session id
+  const byHash = new Map();      // hash -> { sessionId, expiresAt }
   const bySession = new Map();   // session id -> [current hash, previous hash]
   return {
-    issue(sessionId, hash) {
+    issue(sessionId, hash, expiresAt) {
       const [current] = bySession.get(sessionId) ?? [];
-      const keep = current && current !== hash ? [hash, current] : [hash];
+      const keep = current && current !== hash && byHash.has(current) ? [hash, current] : [hash];
       for (const old of bySession.get(sessionId) ?? []) if (!keep.includes(old)) byHash.delete(old);
       bySession.set(sessionId, keep);
-      for (const h of keep) byHash.set(h, sessionId);
+      byHash.set(hash, { sessionId, expiresAt });
     },
-    lookup(hash) {
-      const sessionId = byHash.get(hash);
-      return sessionId !== undefined && (bySession.get(sessionId) ?? []).includes(hash) ? sessionId : null;
+    lookup(hash, now) {
+      const entry = byHash.get(hash);
+      if (!entry || !(entry.expiresAt > now) || !(bySession.get(entry.sessionId) ?? []).includes(hash)) return null;
+      return entry.sessionId;
+    },
+    // The mail server refused this token: it opens nothing here again.
+    drop(hash) {
+      const entry = byHash.get(hash);
+      if (!entry) return;
+      byHash.delete(hash);
+      const left = (bySession.get(entry.sessionId) ?? []).filter(h => h !== hash);
+      if (left.length) bySession.set(entry.sessionId, left); else bySession.delete(entry.sessionId);
     },
     forget(sessionId) {
       for (const h of bySession.get(sessionId) ?? []) byHash.delete(h);

@@ -1,7 +1,7 @@
 {
   "name": "lhd-mailcraft",
   "scripts": {
-    "test": "node --test lib.test.mjs server.test.mjs groups.test.mjs proxy.test.mjs"
+    "test": "node --test lib.test.mjs server.test.mjs groups.test.mjs proxy.test.mjs groupauth.test.mjs"
   },
   "private": true,
   "type": "module",
