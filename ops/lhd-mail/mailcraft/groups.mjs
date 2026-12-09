@@ -11,12 +11,20 @@ const SESSION_TTL = 60_000;      // how long a token's real session (and so its 
 const API_LIMIT = 10 * 1024 * 1024;
 const UPLOAD_LIMIT = 50 * 1024 * 1024;
 
-export function createGroupMail({ jmap, siteOrigin, fetchImpl = fetch, now = Date.now, log = () => {}, apiLimit = API_LIMIT, uploadLimit = UPLOAD_LIMIT }) {
+// sessionForToken(hash) -> { key, groups: [{ id, email }], canSend(email) } for a bearer this server issued to a
+// live, signed-in MailCraft session, or null. Nothing reaches the mail server for any other bearer.
+export function tokenHash(token) {
+  return createHash('sha256').update(token).digest('hex');
+}
+
+export function createGroupMail({ jmap, siteOrigin, sessionForToken = () => null, fetchImpl = fetch, now = Date.now, log = () => {},
+  apiLimit = API_LIMIT, uploadLimit = UPLOAD_LIMIT, maxInFlight = 6 }) {
+  const inFlight = new Map();                          // MailCraft session key -> requests under way
   const jmapBase = new URL('./', jmap).href;           // e.g. https://smtp.example/jmap/
   const sessions = new Map();                          // sha256(token) -> { expires, session }
 
   async function realSession(token) {
-    const key = createHash('sha256').update(token).digest('hex');
+    const key = tokenHash(token);
     const hit = sessions.get(key);
     if (hit && hit.expires > now()) return hit.session;
     const response = await fetchImpl(jmap, {
@@ -100,6 +108,27 @@ export function createGroupMail({ jmap, siteOrigin, fetchImpl = fetch, now = Dat
     if (!route) return refuse(res, 404, 'path-not-allowed'), true;
     const token = bearer(req);
     if (!token) return refuse(res, 401, 'no-bearer'), true;
+    const owner = sessionForToken(tokenHash(token));
+    if (!owner) return refuse(res, 401, 'token-not-issued-here'), true;
+    const group = owner.groups.find(g => g.id === route.id);
+    if (!group) return refuse(res, 404, 'not-a-group-of-this-session'), true;
+    const busy = inFlight.get(owner.key) ?? 0;
+    if (busy >= maxInFlight) return refuse(res, 429, 'too-many-at-once'), true;
+    inFlight.set(owner.key, busy + 1);
+    try {
+      return await forward(req, res, url, route, token, group, owner.canSend(group.email));
+    } catch {
+      // Upstream unreachable, a redirect (never followed), a timeout: answer, never hang.
+      if (!res.headersSent) return refuse(res, 502, 'upstream-failed'), true;
+      res.destroy();
+      return true;
+    } finally {
+      const left = (inFlight.get(owner.key) ?? 1) - 1;
+      if (left > 0) inFlight.set(owner.key, left); else inFlight.delete(owner.key);
+    }
+  }
+
+  async function forward(req, res, url, route, token, group, allowSubmission) {
     let session;
     try { session = await realSession(token); } catch (error) { return refuse(res, error.status === 401 ? 401 : 502, error.reason ?? 'session-failed'), true; }
     if (!groupAccountIds(session).includes(route.id)) return refuse(res, 404, 'not-a-group-of-this-token'), true;
@@ -107,7 +136,7 @@ export function createGroupMail({ jmap, siteOrigin, fetchImpl = fetch, now = Dat
 
     if (route.kind === 'session') {
       if (req.method !== 'GET') return refuse(res, 405, 'method'), true;
-      const rewritten = groupSession(session, route.id, jmapBase, proxyBase);
+      const rewritten = groupSession(session, route.id, jmapBase, proxyBase, { allowSubmission });
       if (!rewritten) return refuse(res, 502, 'session-not-usable'), true;
       res.writeHead(200, { 'Content-Type': 'application/json' });
       res.end(JSON.stringify(rewritten));
@@ -121,7 +150,7 @@ export function createGroupMail({ jmap, siteOrigin, fetchImpl = fetch, now = Dat
       if (req.method !== 'POST') return refuse(res, 405, 'method'), true;
       let request;
       try { request = await readJson(req, apiLimit); } catch (error) { return refuse(res, 400, error.reason ?? 'bad-json'), true; }
-      const problem = groupApiProblem(request, route.id);
+      const problem = groupApiProblem(request, route.id, { groupEmail: group.email, allowSubmission });
       if (problem) return refuse(res, 403, problem), true;
       const upstream = await fetchImpl(target, {
         method: 'POST', redirect: 'error', signal: AbortSignal.timeout(30000),

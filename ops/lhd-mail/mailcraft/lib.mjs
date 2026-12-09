@@ -210,7 +210,7 @@ export function groupAccountIds(session) {
 // Rewrite the real session (from jmapBase, e.g. https://smtp.example/jmap/) into a session for one group,
 // served under proxyBase (e.g. https://mail.example/jmap-group/<id>/). Returns null when the id is not one of
 // the session's group accounts or the session's URLs are not under jmapBase.
-export function groupSession(session, groupId, jmapBase, proxyBase) {
+export function groupSession(session, groupId, jmapBase, proxyBase, { allowSubmission = true } = {}) {
   if (!groupAccountIds(session).includes(groupId)) return null;
   const rebase = value => (typeof value === 'string' && value.startsWith(jmapBase) ? proxyBase + value.slice(jmapBase.length) : null);
   const apiUrl = rebase(session.apiUrl);
@@ -223,7 +223,8 @@ export function groupSession(session, groupId, jmapBase, proxyBase) {
     if (account.accountCapabilities?.[capability]) primaryAccounts[capability] = groupId;
   }
   if (!primaryAccounts['urn:ietf:params:jmap:mail']) return null;
-  const allowed = obj => Object.fromEntries(Object.entries(obj ?? {}).filter(([k]) => GROUP_CAPABILITIES.includes(k)));
+  const capabilities = allowSubmission ? GROUP_CAPABILITIES : GROUP_CAPABILITIES.filter(c => c !== 'urn:ietf:params:jmap:submission');
+  const allowed = obj => Object.fromEntries(Object.entries(obj ?? {}).filter(([k]) => capabilities.includes(k)));
   return {
     capabilities: allowed(session.capabilities),
     accounts: { [groupId]: { ...account, accountCapabilities: allowed(account.accountCapabilities) } },
@@ -253,37 +254,96 @@ export const GROUP_CAPABILITIES = ['urn:ietf:params:jmap:core', 'urn:ietf:params
 export const GROUP_METHODS = new Set(['Core/echo', 'Mailbox/get', 'Email/get', 'Email/query', 'Email/set', 'Email/import',
   'EmailSubmission/set', 'Identity/get', 'Thread/get']);
 
+// The top-level arguments each allowed method may carry (RFC 8620/8621); "#" + one of them is a back-reference.
+const METHOD_ARGS = {
+  'Core/echo': null,
+  'Mailbox/get': ['accountId', 'ids', 'properties'],
+  'Identity/get': ['accountId', 'ids', 'properties'],
+  'Thread/get': ['accountId', 'ids', 'properties'],
+  'Email/get': ['accountId', 'ids', 'properties', 'bodyProperties', 'fetchTextBodyValues', 'fetchHTMLBodyValues',
+    'fetchAllBodyValues', 'maxBodyValueBytes'],
+  'Email/query': ['accountId', 'filter', 'sort', 'position', 'anchor', 'anchorOffset', 'limit', 'calculateTotal', 'collapseThreads'],
+  'Email/set': ['accountId', 'ifInState', 'create', 'update', 'destroy'],
+  'Email/import': ['accountId', 'ifInState', 'emails'],
+  'EmailSubmission/set': ['accountId', 'ifInState', 'create', 'update', 'destroy', 'onSuccessUpdateEmail', 'onSuccessDestroyEmail'],
+};
+
+// Any key that reads as "accountid" once case, accents, spacing and lookalike letters are taken away.
+const accountLike = key => key.normalize('NFKD').toLowerCase().replace(/[^a-z]/g, '').includes('accountid');
+const plainAddress = value => typeof value === 'string' && value.length <= 254 && /^[^\s@<>"(),;:\\]+@[^\s@<>"(),;:\\]+$/.test(value);
+
+// A submission may name only the email, the identity and an envelope whose sender is the group itself
+// (MailCraft sends the envelope so that Bcc recipients reach the server).
+function submissionProblem(args, groupEmail) {
+  for (const sub of Object.values(args.create ?? {})) {
+    if (!sub || typeof sub !== 'object' || Array.isArray(sub)) return 'bad-submission';
+    if (Object.keys(sub).some(k => !['emailId', 'identityId', 'envelope'].includes(k))) return 'submission-key-not-allowed';
+    const envelope = sub.envelope;
+    if (envelope === undefined || envelope === null) continue;
+    if (typeof envelope !== 'object' || Array.isArray(envelope) || Object.keys(envelope).some(k => !['mailFrom', 'rcptTo'].includes(k))) return 'bad-envelope';
+    const from = envelope.mailFrom;
+    if (!from || typeof from !== 'object' || Object.keys(from).some(k => !['email', 'parameters'].includes(k)) || (from.parameters ?? null) !== null) return 'bad-envelope';
+    if (!groupEmail || typeof from.email !== 'string' || from.email.toLowerCase() !== groupEmail.toLowerCase()) return 'envelope-sender-not-the-group';
+    if (!Array.isArray(envelope.rcptTo) || !envelope.rcptTo.length || envelope.rcptTo.length > 1000) return 'bad-envelope';
+    for (const rcpt of envelope.rcptTo) {
+      if (!rcpt || typeof rcpt !== 'object' || Object.keys(rcpt).some(k => !['email', 'parameters'].includes(k)) ||
+          (rcpt.parameters ?? null) !== null || !plainAddress(rcpt.email)) return 'bad-envelope';
+    }
+  }
+  for (const change of Object.values(args.update ?? {})) {
+    if (!change || typeof change !== 'object' || Object.keys(change).some(k => k !== 'undoStatus')) return 'submission-update-not-allowed';
+  }
+  return null;
+}
+
 // Why an API request through a group session is refused, as a fixed word, or null when it may go.
-// Every account named anywhere in a call (at any depth: accountId, fromAccountId, ...) must be this group;
-// a back-reference that would supply an account id is refused; every call but Core/echo must name one.
-export function groupApiProblem(request, groupId) {
+// options.groupEmail: the group's own address (the only allowed envelope sender);
+// options.allowSubmission: whether this group may send at all (the MAIL_SENDING_ACCOUNTS gate).
+export function groupApiProblem(request, groupId, { groupEmail = null, allowSubmission = true } = {}) {
   if (!request || typeof request !== 'object' || Array.isArray(request)) return 'not-an-object';
-  if (!Array.isArray(request.using) || !request.using.every(c => GROUP_CAPABILITIES.includes(c))) return 'capability-not-allowed';
+  if (Object.keys(request).some(k => !['using', 'methodCalls'].includes(k))) {
+    return request.createdIds !== undefined ? 'created-ids-not-allowed' : 'request-key-not-allowed';
+  }
+  const using = request.using;
+  if (!Array.isArray(using) || !using.every(c => GROUP_CAPABILITIES.includes(c)) ||
+      !using.includes('urn:ietf:params:jmap:core') || !using.includes('urn:ietf:params:jmap:mail')) return 'capability-not-allowed';
+  if (!allowSubmission && using.includes('urn:ietf:params:jmap:submission')) return 'sending-not-approved';
   if (!Array.isArray(request.methodCalls) || !request.methodCalls.length || request.methodCalls.length > 64) return 'bad-method-calls';
-  if (request.createdIds !== undefined) return 'created-ids-not-allowed';
   for (const call of request.methodCalls) {
     if (!Array.isArray(call) || call.length !== 3 || typeof call[0] !== 'string' || typeof call[2] !== 'string') return 'bad-method-call';
     const [name, args] = call;
     if (!GROUP_METHODS.has(name)) return 'method-not-allowed';
     if (!args || typeof args !== 'object' || Array.isArray(args)) return 'bad-arguments';
-    let named = 0;
+    if (name === 'EmailSubmission/set' && !allowSubmission) return 'sending-not-approved';
+    const allowed = METHOD_ARGS[name];
+    if (allowed) {
+      // The account must be named at the top, exactly, as this group.
+      if (args.accountId !== groupId) return Object.hasOwn(args, 'accountId') ? 'other-account' : 'no-account-named';
+      for (const key of Object.keys(args)) {
+        const bare = key.startsWith('#') ? key.slice(1) : key;
+        if (!allowed.includes(bare)) return 'argument-not-allowed';
+        if (key.startsWith('#') && bare === 'accountId') return 'account-back-reference';
+      }
+    }
+    // Nowhere else, at any depth, may anything name an account (also lookalike keys).
     let problem = null;
     const walk = (value, depth) => {
       if (problem || value === null || typeof value !== 'object') return;
       if (depth > 12) { problem = 'too-deep'; return; }
       for (const [key, inner] of Object.entries(value)) {
-        const bare = key.startsWith('#') ? key.slice(1) : key;
-        if (/accountid$/i.test(bare)) {
-          if (key.startsWith('#')) { problem = 'account-back-reference'; return; }
-          if (inner !== groupId) { problem = 'other-account'; return; }
-          named += 1;
+        if (accountLike(key) && !(allowed && depth === 0 && key === 'accountId')) {
+          problem = key.startsWith('#') ? 'account-back-reference' : (inner === groupId ? 'account-key-not-allowed' : 'other-account');
+          return;
         }
         walk(inner, depth + 1);
       }
     };
     walk(args, 0);
     if (problem) return problem;
-    if (!named && name !== 'Core/echo') return 'no-account-named';
+    if (name === 'EmailSubmission/set') {
+      const sp = submissionProblem(args, groupEmail);
+      if (sp) return sp;
+    }
   }
   return null;
 }
@@ -319,4 +379,36 @@ export function upstreamUrl(jmapBase, upstream) {
   try { target = new URL(upstream, jmapBase); } catch { return null; }
   const base = new URL(jmapBase);
   return target.origin === base.origin && target.pathname.startsWith(base.pathname) && !target.username && !target.password ? target : null;
+}
+
+// Which live MailCraft session issued a bearer token. The group proxy accepts only tokens this server handed
+// to a signed-in (gated) session: its current one and the one before it, so a refresh in flight still works.
+export function createTokenIndex() {
+  const byHash = new Map();      // hash -> session id
+  const bySession = new Map();   // session id -> [current hash, previous hash]
+  return {
+    issue(sessionId, hash) {
+      const [current] = bySession.get(sessionId) ?? [];
+      const keep = current && current !== hash ? [hash, current] : [hash];
+      for (const old of bySession.get(sessionId) ?? []) if (!keep.includes(old)) byHash.delete(old);
+      bySession.set(sessionId, keep);
+      for (const h of keep) byHash.set(h, sessionId);
+    },
+    lookup(hash) {
+      const sessionId = byHash.get(hash);
+      return sessionId !== undefined && (bySession.get(sessionId) ?? []).includes(hash) ? sessionId : null;
+    },
+    forget(sessionId) {
+      for (const h of bySession.get(sessionId) ?? []) byHash.delete(h);
+      bySession.delete(sessionId);
+    },
+    size() { return byHash.size; },
+  };
+}
+
+// A promise's value if it settles within ms, otherwise fallback() (the promise keeps running).
+export async function within(promise, ms, fallback) {
+  let timer;
+  const late = new Promise(resolve => { timer = setTimeout(() => resolve(fallback()), ms); });
+  try { return await Promise.race([promise, late]); } finally { clearTimeout(timer); }
 }

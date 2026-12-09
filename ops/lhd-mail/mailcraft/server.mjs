@@ -4,9 +4,9 @@ import { readdir, readFile, stat } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import * as oidc from 'openid-client';
-import { createGroupMail } from './groups.mjs';
+import { createGroupMail, tokenHash } from './groups.mjs';
 import {
-  MAX_APP_PASSWORDS, addNonce, cleanCredentialId, denialReason, hostedMailbox, cleanDescription, confirmMailbox, decorateUpstream, escapeHtml, loadConfig, securityHeaders,
+  MAX_APP_PASSWORDS, addNonce, cleanCredentialId, createTokenIndex, denialReason, hostedMailbox, sendingAllowed, within, cleanDescription, confirmMailbox, decorateUpstream, escapeHtml, loadConfig, securityHeaders,
   switcherMarkup,
 } from './lib.mjs';
 
@@ -53,17 +53,34 @@ async function jmapSession(token) {
   return response.json();
 }
 
-const groupMail = createGroupMail({ jmap, siteOrigin: site.origin, log: (what, word) => console.warn(what, word) });
-const GROUPS_TTL = 5 * 60 * 1000;
+// Tokens this server handed to signed-in sessions; the group proxy accepts no other bearer.
+const issued = createTokenIndex();
+const byBinding = new Map();   // session.binding -> session (sessions also carry their cookie id as .id)
 
-// The person's group mailboxes for the page, found with their own token; cached on the session briefly.
+function sessionForToken(hash) {
+  const binding = issued.lookup(hash);
+  const session = binding && byBinding.get(binding);
+  if (!session || live(sessions, session.id) !== session) return null;
+  return { key: binding, groups: session.groups ?? [], canSend: email => sendingAllowed(settings, email) };
+}
+
+const groupMail = createGroupMail({ jmap, siteOrigin: site.origin, sessionForToken, log: (what, word) => console.warn(what, word) });
+const GROUPS_TTL = 5 * 60 * 1000;
+const GROUPS_WAIT = 1500;
+
+// The person's group mailboxes for the page, found with their own token and cached on the session. The page
+// waits at most GROUPS_WAIT for them: a slower answer is kept for the next load, and the page shows the
+// person's own mailbox meanwhile, as before.
 async function groupsFor(session) {
   if (session.groupsAt > Date.now() - GROUPS_TTL) return session.groups;
-  let groups = [];
-  try { groups = await groupMail.discover(await accessToken(session)); } catch { groups = []; }
-  session.groups = groups;
-  session.groupsAt = Date.now();
-  return groups;
+  session.groupsPending ??= (async () => {
+    let groups = [];
+    try { groups = await groupMail.discover(await accessToken(session)); } catch { groups = []; }
+    session.groups = groups;
+    session.groupsAt = Date.now();
+    return groups;
+  })().finally(() => { session.groupsPending = undefined; });
+  return within(session.groupsPending, GROUPS_WAIT, () => session.groups ?? []);
 }
 
 async function mailboxFor(config, token, subject) {
@@ -96,6 +113,9 @@ function live(map, key) {
 setInterval(() => {
   for (const map of [logins, sessions]) {
     for (const key of map.keys()) live(map, key);
+  }
+  for (const [binding, session] of byBinding) {
+    if (sessions.get(session.id) !== session) { byBinding.delete(binding); issued.forget(binding); }
   }
 }, 60_000).unref();
 
@@ -204,6 +224,7 @@ function saveToken(session, tokens) {
   }
   session.access = tokens.access_token;
   session.refresh = tokens.refresh_token;
+  if (session.binding) issued.issue(session.binding, tokenHash(tokens.access_token));
   session.refreshAt = Date.now() + Math.max(0, tokens.expires_in - 30) * 1000;
 }
 
@@ -441,10 +462,11 @@ const server = createServer(async (req, res) => {
         const claim = tokens.claims();
         if (!claim?.sub) throw Object.assign(new Error('Missing Rauthy subject.'), { reason: 'no-subject-claim' });
         const email = await mailboxFor(config, tokens.access_token, claim.sub);
-        const newSession = { email, subject: claim.sub, binding: id(), expires: Date.now() + sessionLifetime * 1000 };
-        saveToken(newSession, tokens);
         const newId = id();
+        const newSession = { id: newId, email, subject: claim.sub, binding: id(), expires: Date.now() + sessionLifetime * 1000 };
+        saveToken(newSession, tokens);
         sessions.set(newId, newSession);
+        byBinding.set(newSession.binding, newSession);
         res.setHeader('Set-Cookie', [cookie(loginCookie, '', 0), cookie(sessionCookie, newId, sessionLifetime)]);
         return login.popup ? popupDone(res) : redirect(res, '/?empty');
       } catch (error) {

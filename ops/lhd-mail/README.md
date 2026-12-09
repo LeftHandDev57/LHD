@@ -23,14 +23,25 @@ server, still with the person's own token. This server holds no credential of it
 
 Rules the proxy enforces (each has a test and a mutation check):
 
-- The group id must be one of the token's own shared mail accounts, re-read from the mail server at least
-  every 60 seconds; the person's own account is never proxied.
-- API calls: only the methods MailCraft uses, only the core, mail and submission capabilities, and every
-  account id anywhere in a call must be the group's (no back-references to an account, no `createdIds`).
+- Only bearer tokens this server issued to a signed-in session (its current token or the one before it) are
+  accepted; MailCraft sends no cookies, so this, not a cookie, ties a request to a session. Any other bearer
+  is refused before anything reaches the mail server, so the profile gate always comes first.
+- The group must be one this server found for that session with its token, and one of the token's own
+  shared mail accounts, re-read from the mail server at least every 60 seconds; the own account is never
+  proxied. A few requests per session at once.
+- API calls: only the methods MailCraft uses, each with its own argument allowlist; `using` must name core
+  and mail and nothing beyond core, mail and submission. Every call names the group as its top-level
+  `accountId`, and nothing else at any depth may name an account (lookalike keys included). No
+  back-references to an account, no `createdIds`, at most 64 calls, nesting at most 12 deep.
+- Submissions: only the email, the identity and an envelope whose sender is the group's own address and
+  whose recipients are plain addresses (MailCraft sends Bcc recipients this way). A group not allowed to send
+  (`MAIL_SENDING_ACCOUNTS`) is offered no submission at all.
 - Downloads and uploads: only for the group's own account id in the path, no dot segments or encoded slashes,
-  only the `accept` query; uploads are limited in size.
-- Requests go only to the configured mail server; only the bearer and content headers are forwarded, and
-  only content headers come back. Logs carry fixed words, never a token, an address or mail.
+  only a clean `accept` value; uploads are limited in size and pass only a plain content type.
+- Requests go only to the configured mail server and never follow a redirect; only the bearer and content
+  headers are forwarded, and only content headers come back. Logs carry fixed words, never a token, an
+  address or mail.
+- The page waits at most 1.5 s for group discovery; a slower answer is used on the next load.
 
 A member sends as the group's address: the mail server creates the group's identity when MailCraft asks for
 identities, and queues the message as the group. Without groups, the page is exactly as before.

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { apiRequestStaysInGroup, groupAccountIds, groupApiProblem, groupSession, mailAccounts, parseGroupPath, upstreamUrl } from './lib.mjs';
+import { apiRequestStaysInGroup, createTokenIndex, groupAccountIds, groupApiProblem, groupSession, mailAccounts, parseGroupPath, upstreamUrl, within } from './lib.mjs';
 
 const MAIL = 'urn:ietf:params:jmap:mail';
 const SUB = 'urn:ietf:params:jmap:submission';
@@ -55,26 +55,64 @@ const CORE = 'urn:ietf:params:jmap:core';
 const req = (calls, using = [CORE, MAIL]) => ({ using, methodCalls: calls });
 
 test('an API request through a group session may only name that group account, anywhere', () => {
-  const ok = req([['Mailbox/get', { accountId: 'y' }, 'a'], ['Email/query', { accountId: 'y', filter: { inMailbox: 'm1' } }, 'b'], ['Core/echo', {}, 'c']]);
+  const ok = req([['Mailbox/get', { accountId: 'y' }, 'a'], ['Email/query', { accountId: 'y', filter: { inMailbox: 'm1' } }, 'b'], ['Core/echo', {}, 'c'],
+    ['Email/get', { accountId: 'y', '#ids': { resultOf: 'b', name: 'Email/query', path: '/ids' } }, 'd']]);
   assert.equal(groupApiProblem(ok, 'y'), null);
-  assert.equal(groupApiProblem(req([['EmailSubmission/set', { accountId: 'y', create: { s: { identityId: 'i1', emailId: '#e' } }, onSuccessUpdateEmail: { '#s': { 'keywords/$draft': null } } }, 'a']], [CORE, MAIL, SUB]), 'y'), null);
+  const send = (sub, extra = {}) => req([['EmailSubmission/set', { accountId: 'y', create: { s: sub }, ...extra }, 'a']], [CORE, MAIL, SUB]);
+  const G = { groupEmail: 'social-archive@example.test' };
+  assert.equal(groupApiProblem(send({ identityId: 'i1', emailId: '#e', envelope: { mailFrom: { email: 'Social-Archive@example.test', parameters: null }, rcptTo: [{ email: 'a@b.test' }, { email: 'bcc@b.test', parameters: null }] } },
+    { onSuccessUpdateEmail: { '#s': { 'keywords/$draft': null } } }), 'y', G), null, 'MailCraft\'s own submission, Bcc in the envelope');
+  const deep = (n) => { let v = {}; for (let i = 0; i < n; i += 1) v = { x: v }; return v; };
   const cases = {
-    'other-account': req([['Mailbox/get', { accountId: 'f' }, 'a']]),
-    'other-account ': req([['Email/import', { accountId: 'y', nested: { fromAccountId: 'f' } }, 'a']]),
-    'account-back-reference': req([['Email/get', { '#accountId': { resultOf: 'a', name: 'Email/query', path: '/accountId' } }, 'a']]),
-    'method-not-allowed': req([['Email/copy', { fromAccountId: 'y', accountId: 'y' }, 'a']]),
-    'method-not-allowed ': req([['Mailbox/set', { accountId: 'y' }, 'a']]),
-    'method-not-allowed  ': req([['Principal/get', { accountId: 'y' }, 'a']]),
-    'capability-not-allowed': req([['Mailbox/get', { accountId: 'y' }, 'a']], [CORE, 'urn:ietf:params:jmap:contacts']),
-    'no-account-named': req([['Mailbox/get', {}, 'a']]),
-    'bad-method-calls': req([]),
-    'bad-arguments': req([['Mailbox/get', null, 'a']]),
-    'bad-method-call': req([['Mailbox/get', { accountId: 'y' }]]),
-    'created-ids-not-allowed': { ...req([['Mailbox/get', { accountId: 'y' }, 'a']]), createdIds: { x: 'f' } },
-    'not-an-object': [],
+    'other-account': [req([['Mailbox/get', { accountId: 'f' }, 'a']])],
+    'no-account-named': [req([['Email/get', { ids: null, x: { accountId: 'y' } }, 'a']]), 'nested-only accountId'],
+    'no-account-named ': [req([['Email/set', { create: { c: { accountId: 'y', mailboxIds: { m: true } } } }, 'a']]), 'only inside a create object'],
+    'account-key-not-allowed': [req([['Email/set', { accountId: 'y', create: { c: { accountId: 'y' } } }, 'a']]), 'a second, nested accountId'],
+    'other-account ': [req([['Email/import', { accountId: 'y', emails: { i: { blobId: 'b', mailboxIds: {}, x: { y: { fromAccountId: 'f' } } } } }, 'a']]), 'depth 3'],
+    'argument-not-allowed': [req([['Email/get', { accountId: 'y', accountid: 'f' }, 'a']]), 'lowercase twin'],
+    'argument-not-allowed ': [req([['Email/get', { accountId: 'y', 'accountİd': 'f' }, 'a']]), 'lookalike letter'],
+    'argument-not-allowed  ': [req([['Email/get', { accountId: 'y', 'accountId ': 'f' }, 'a']]), 'trailing space'],
+    'argument-not-allowed   ': [req([['Email/get', { accountId: 'y', surprise: 1 }, 'a']]), 'unknown argument'],
+    'other-account  ': [req([['Email/query', { accountId: 'y', filter: { 'Account_ID': 'f' } }, 'a']]), 'lookalike nested key'],
+    'account-back-reference': [req([['Email/get', { accountId: 'y', '#accountId': { resultOf: 'a', name: 'x', path: '/accountId' } }, 'a']])],
+    'other-account   ': [req([['Core/echo', { accountId: 'f' }, 'a']]), 'echo may not carry an account'],
+    'method-not-allowed': [req([['Email/copy', { fromAccountId: 'y', accountId: 'y' }, 'a']])],
+    'method-not-allowed ': [req([['email/get', { accountId: 'y' }, 'a']]), 'case variant'],
+    'method-not-allowed  ': [req([['Principal/get', { accountId: 'y' }, 'a']])],
+    'capability-not-allowed': [req([['Mailbox/get', { accountId: 'y' }, 'a']], [CORE, 'urn:ietf:params:jmap:contacts'])],
+    'capability-not-allowed ': [{ using: [], methodCalls: [['Email/get', { accountId: 'y' }, 'a']] }, 'empty using'],
+    'capability-not-allowed  ': [req([['Mailbox/get', { accountId: 'y' }, 'a']], [CORE]), 'mail must be in using'],
+    'capability-not-allowed   ': [req([['Mailbox/get', { accountId: 'y' }, 'a']], [CORE, MAIL, 'urn:ietf:params:jmap:contacts']), 'an extra capability'],
+    'bad-method-calls': [req([])],
+    'bad-method-calls ': [req(Array.from({ length: 65 }, (_, i) => ['Mailbox/get', { accountId: 'y' }, 'c' + i])), '65 calls'],
+    'too-deep': [req([['Email/query', { accountId: 'y', filter: deep(14) }, 'a']]), 'nesting deeper than 12'],
+    'bad-arguments': [req([['Mailbox/get', null, 'a']])],
+    'bad-method-call': [req([['Mailbox/get', { accountId: 'y' }]])],
+    'bad-method-call ': [req([['Mailbox/get', { accountId: 'y' }, 7]]), 'call id must be a string'],
+    'created-ids-not-allowed': [{ ...req([['Mailbox/get', { accountId: 'y' }, 'a']]), createdIds: { x: 'f' } }],
+    'request-key-not-allowed': [{ ...req([['Mailbox/get', { accountId: 'y' }, 'a']]), extra: 1 }],
+    'not-an-object': [[]],
+    'envelope-sender-not-the-group': [send({ identityId: 'i', emailId: 'e', envelope: { mailFrom: { email: 'ceo@example.test' }, rcptTo: [{ email: 'a@b.test' }] } }), 'forged envelope sender'],
+    'bad-envelope': [send({ identityId: 'i', emailId: 'e', envelope: { mailFrom: { email: 'social-archive@example.test', parameters: { AUTH: 'x' } }, rcptTo: [{ email: 'a@b.test' }] } }), 'MAIL FROM parameters'],
+    'bad-envelope ': [send({ identityId: 'i', emailId: 'e', envelope: { mailFrom: { email: 'social-archive@example.test' }, rcptTo: [{ email: 'a@b.test', parameters: { NOTIFY: 'x' } }] } }), 'RCPT parameters'],
+    'submission-key-not-allowed': [send({ identityId: 'i', emailId: 'e', extra: 1 })],
+    'submission-update-not-allowed': [req([['EmailSubmission/set', { accountId: 'y', update: { s1: { envelope: {} } } }, 'a']], [CORE, MAIL, SUB])],
   };
-  for (const [want, request] of Object.entries(cases)) assert.equal(groupApiProblem(request, 'y'), want.trim(), want);
+  for (const [want, [request, label]] of Object.entries(cases)) assert.equal(groupApiProblem(request, 'y', G), want.trim(), label ?? want);
+  const dup = JSON.parse('{"using":["urn:ietf:params:jmap:core","urn:ietf:params:jmap:mail"],"methodCalls":[["Email/get",{"accountId":"f","accountId":"y"},"a"]]}');
+  assert.equal(groupApiProblem(dup, 'y'), null, 'duplicate keys: the proxy forwards its own re-serialised JSON, so only "y" is sent');
+  assert.equal(JSON.stringify(dup).match(/accountId/g).length, 1);
   assert.equal(apiRequestStaysInGroup(ok, 'y'), true);
+});
+
+test('a group that may not send is offered no submission, and submissions through it are refused', () => {
+  const g = groupSession(session(), 'y', BASE, PROXY, { allowSubmission: false });
+  assert.deepEqual(Object.keys(g.accounts.y.accountCapabilities), [MAIL]);
+  assert.equal(g.primaryAccounts[SUB], undefined);
+  const sub = req([['EmailSubmission/set', { accountId: 'y', create: {} }, 'a']], [CORE, MAIL, SUB]);
+  assert.equal(groupApiProblem(sub, 'y', { allowSubmission: false }), 'sending-not-approved');
+  assert.equal(groupApiProblem(req([['Mailbox/get', { accountId: 'y' }, 'a']]), 'y', { allowSubmission: false }), null);
+  assert.equal(groupApiProblem(req([['Mailbox/get', { accountId: 'y' }, 'a']], [CORE, MAIL, SUB]), 'y', { allowSubmission: false }), 'sending-not-approved', 'no submission capability at all');
 });
 
 test('a group session advertises only core, mail and submission (no contacts or calendars sync)', () => {
@@ -109,4 +147,34 @@ test('the proxy target is always under the configured mail server, whatever the 
                      '\\evil.test\\x', 'javascript:alert(1)', '/admin', 'https://u:p@jmap.example.test/jmap/', null]) {
     assert.equal(upstreamUrl(BASE, bad), null, String(bad));
   }
+});
+
+test('only tokens this server issued to a session pass: the current one and the one before it', () => {
+  const index = createTokenIndex();
+  assert.equal(index.lookup('t1'), null);
+  index.issue('s1', 't1');
+  assert.equal(index.lookup('t1'), 's1');
+  index.issue('s1', 't2');
+  assert.equal(index.lookup('t2'), 's1', 'new token');
+  assert.equal(index.lookup('t1'), 's1', 'previous token, for a refresh in flight');
+  index.issue('s1', 't3');
+  assert.equal(index.lookup('t1'), null, 'older tokens are dropped');
+  assert.equal(index.lookup('t2'), 's1');
+  index.issue('s2', 'u1');
+  assert.equal(index.lookup('u1'), 's2');
+  assert.equal(index.size(), 3);
+  index.forget('s1');
+  assert.equal(index.size(), 1, 'memory freed on sign-out');
+  assert.equal(index.lookup('t3'), null, 'gone after sign-out');
+  assert.equal(index.lookup('t2'), null);
+  assert.equal(index.lookup('u1'), 's2', 'other sessions untouched');
+});
+
+test('the page waits for group discovery only briefly', async () => {
+  const slow = new Promise(r => setTimeout(() => r(['late']), 200));
+  const t0 = Date.now();
+  assert.deepEqual(await within(slow, 30, () => []), []);
+  assert.ok(Date.now() - t0 < 150);
+  assert.deepEqual(await within(Promise.resolve(['fast']), 30, () => []), ['fast']);
+  assert.deepEqual(await slow, ['late'], 'discovery still finishes, for the next load');
 });

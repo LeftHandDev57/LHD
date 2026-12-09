@@ -4,7 +4,7 @@ import { createServer, request as httpRequest } from 'node:http';
 import test from 'node:test';
 import vm from 'node:vm';
 import { readFileSync } from 'node:fs';
-import { createGroupMail } from './groups.mjs';
+import { createGroupMail, tokenHash } from './groups.mjs';
 import { hostedMailbox } from './lib.mjs';
 
 const MAIL = 'urn:ietf:params:jmap:mail';
@@ -15,11 +15,13 @@ const TOKEN_B = 'nogroup-token-bbbbbbbbbbbbbbbb';  // in no group
 async function standIn() {
   const seen = [];
   const members = { [TOKEN_A]: ['y'], [TOKEN_B]: [] };
+  const up = { redirect: null, slow: 0 };
   const server = createServer(async (req, res) => {
     const chunks = []; for await (const c of req) chunks.push(c);
     const token = (req.headers.authorization ?? '').replace(/^Bearer /, '');
     seen.push({ method: req.method, url: req.url, headers: req.headers, body: Buffer.concat(chunks).toString() });
     if (!(token in members)) { res.writeHead(401); res.end(); return; }
+    if (up.redirect && req.url === '/jmap/' && req.method === 'POST') { res.writeHead(302, { Location: up.redirect }); res.end(); return; }
     const base = `http://127.0.0.1:${server.address().port}/jmap/`;
     if (req.url === '/jmap/session') {
       const accounts = { f: { name: 'ada@example.test', isPersonal: true, isReadOnly: false, accountCapabilities: { [MAIL]: {}, [SUB]: {} } } };
@@ -42,17 +44,23 @@ async function standIn() {
       } else res.end(JSON.stringify({ methodResponses: [[call[0], { accountId: call[1].accountId, list: [] }, call[2]]] }));
       return;
     }
+    if (up.slow) await new Promise(r => setTimeout(r, up.slow));
     if (req.url.startsWith('/jmap/download/')) { res.writeHead(200, { 'Content-Type': 'application/pdf', 'Content-Disposition': 'attachment', 'X-Secret': 'no' }); res.end('PDF'); return; }
     if (req.url.startsWith('/jmap/upload/')) { res.writeHead(201, { 'Content-Type': 'application/json' }); res.end(JSON.stringify({ size: chunks.reduce((n, c) => n + c.length, 0) })); return; }
     res.writeHead(404); res.end();
   });
   await new Promise(r => server.listen(0, '127.0.0.1', r));
-  return { server, seen, members, jmap: new URL(`http://127.0.0.1:${server.address().port}/jmap/session`) };
+  return { server, seen, members, up, jmap: new URL(`http://127.0.0.1:${server.address().port}/jmap/session`) };
 }
 
+const SESSIONS = {
+  [tokenHash(TOKEN_A)]: { key: 'sa', groups: [{ id: 'y', email: 'social-archive@example.test' }], canSend: () => true },
+  [tokenHash(TOKEN_B)]: { key: 'sb', groups: [], canSend: () => true },
+};
 async function proxy(options) {
   const logs = [];
-  const group = createGroupMail({ siteOrigin: 'https://mail.example.test', log: (...a) => logs.push(a.join(' ')), ...options });
+  const group = createGroupMail({ siteOrigin: 'https://mail.example.test', log: (...a) => logs.push(a.join(' ')),
+    sessionForToken: hash => SESSIONS[hash] ?? null, ...options });
   const server = createServer((req, res) => group.handle(req, res, new URL(req.url, 'https://mail.example.test')).then(handled => { if (!handled) { res.writeHead(418); res.end(); } }));
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   const call = (method, path, { token, body, headers = {} } = {}) => new Promise((resolve, reject) => {
@@ -80,7 +88,14 @@ test('group session: only for a token that belongs to the group, and never for t
     assert.equal((await p.call('GET', '/jmap-group/y/session', { token: TOKEN_B })).status, 404, 'not a member');
     assert.equal((await p.call('GET', '/jmap-group/f/session', { token: TOKEN_A })).status, 404, 'own account is not proxied');
     assert.equal((await p.call('GET', '/jmap-group/y/session')).status, 401, 'no bearer');
-    assert.equal((await p.call('GET', '/jmap-group/y/session', { token: 'unknown-token-cccccccccccccc' })).status, 401, 'rejected bearer');
+    const before = up.seen.length;
+    for (let i = 0; i < 50; i += 1) {
+      assert.equal((await p.call('GET', '/jmap-group/y/session', { token: 'fake-token-' + 'c'.repeat(20) + i })).status, 401, 'not issued here');
+    }
+    assert.equal(up.seen.length, before, 'fake bearers never reach the mail server');
+    assert.equal((await p.call('GET', '/jmap-group/y/session', { token: 'bad token with spaces' })).status, 401, 'bearer format');
+    assert.ok(p.logs.at(-1).endsWith('no-bearer'), 'refused for its format, before any lookup');
+    assert.equal((await p.call('POST', '/jmap-group/y/session', { token: TOKEN_A, body: '' })).status, 405, 'session is GET only');
   } finally { p.server.close(); up.server.close(); }
 });
 
@@ -105,6 +120,7 @@ test('API calls: allowed ones are forwarded with only the bearer and JSON header
       assert.equal((await p.call('POST', '/jmap-group/y/', { token: TOKEN_A, body: bad })).status, 403);
     }
     assert.equal((await p.call('POST', '/jmap-group/y/', { token: TOKEN_A, body: 'not json' })).status, 400);
+    assert.equal((await p.call('GET', '/jmap-group/y/', { token: TOKEN_A })).status, 405, 'API is POST only');
     const sessionFetches = up.seen.slice(before).filter(x => x.url !== '/jmap/session');
     assert.equal(sessionFetches.length, 0, 'nothing refused reached the mail server');
     const big = await proxy({ jmap: up.jmap, apiLimit: 100 });
@@ -117,6 +133,9 @@ test('API calls: allowed ones are forwarded with only the bearer and JSON header
 test('download and upload: only this group\'s paths, a fixed query, and only safe response headers', async () => {
   const up = await standIn(); const p = await proxy({ jmap: up.jmap, uploadLimit: 1000 });
   try {
+    assert.equal((await p.call('POST', '/jmap-group/y/download/y/b1/report.pdf', { token: TOKEN_A, body: 'x' })).status, 405, 'download is GET only');
+    assert.equal((await p.call('GET', '/jmap-group/y/upload/y/', { token: TOKEN_A })).status, 405, 'upload is POST only');
+    assert.equal((await p.call('GET', '/jmap-group/y/download/y/b1/x?accept=text/html%0d%0aX-Bad:1', { token: TOKEN_A })).status, 400, 'accept value is cleaned');
     const d = await p.call('GET', '/jmap-group/y/download/y/b1/report.pdf?accept=application/pdf', { token: TOKEN_A });
     assert.equal(d.status, 200); assert.equal(d.body, 'PDF');
     assert.equal(d.headers['x-secret'], undefined);
@@ -128,6 +147,9 @@ test('download and upload: only this group\'s paths, a fixed query, and only saf
     }
     const u = await p.call('POST', '/jmap-group/y/upload/y/', { token: TOKEN_A, body: Buffer.alloc(500), headers: { 'Content-Type': 'image/png' } });
     assert.equal(u.status, 201); assert.equal(JSON.parse(u.body).size, 500);
+    assert.equal(up.seen.at(-1).headers['content-type'], 'image/png');
+    await p.call('POST', '/jmap-group/y/upload/y/', { token: TOKEN_A, body: 'x', headers: { 'Content-Type': 'text/html; x="<a>"' } });
+    assert.equal(up.seen.at(-1).headers['content-type'], 'application/octet-stream', 'odd upload types are not passed on');
     assert.equal((await p.call('POST', '/jmap-group/y/upload/y/', { token: TOKEN_A, body: Buffer.alloc(5000) })).status, 413);
     assert.notEqual((await p.call('POST', '/jmap-group/y/upload/f/', { token: TOKEN_A, body: 'x' })).status, 201);
   } finally { p.server.close(); up.server.close(); }
@@ -182,4 +204,53 @@ test('with no groups the page hands MailCraft exactly today\'s single account, a
   assert.equal(withGroup.api.accounts[1].session, 'https://mail.example.test/jmap-group/y/session');
   assert.equal(await withGroup.api.secret('social-archive@example.test', 'https://mail.example.test/jmap-group/y/session'), 'tok');
   await assert.rejects(withGroup.api.secret('other@example.test', 'https://mail.example.test/jmap-group/z/session'));
+});
+
+test('the proxy never follows a redirect from the mail server', async () => {
+  const up = await standIn(); const p = await proxy({ jmap: up.jmap });
+  const evil = createServer((q, r) => { r.writeHead(200); r.end('evil'); });
+  await new Promise(r => evil.listen(0, '127.0.0.1', r));
+  let evilHits = 0; evil.on('request', () => { evilHits += 1; });
+  try {
+    await p.call('GET', '/jmap-group/y/session', { token: TOKEN_A });
+    up.up.redirect = `http://127.0.0.1:${evil.address().port}/steal`;
+    const r = await p.call('POST', '/jmap-group/y/', { token: TOKEN_A, body: { using: ['urn:ietf:params:jmap:core', MAIL], methodCalls: [['Mailbox/get', { accountId: 'y' }, 'a']] } });
+    assert.notEqual(r.status, 200);
+    assert.equal(evilHits, 0);
+  } finally { p.server.close(); up.server.close(); evil.close(); }
+});
+
+test('only a few requests per session at once', async () => {
+  const up = await standIn(); const p = await proxy({ jmap: up.jmap, maxInFlight: 1 });
+  try {
+    await p.call('GET', '/jmap-group/y/session', { token: TOKEN_A });
+    up.up.slow = 300;
+    const first = p.call('GET', '/jmap-group/y/download/y/b1/x', { token: TOKEN_A });
+    await new Promise(r => setTimeout(r, 50));
+    assert.equal((await p.call('GET', '/jmap-group/y/download/y/b1/x', { token: TOKEN_A })).status, 429);
+    assert.equal((await first).status, 200);
+    assert.equal((await p.call('GET', '/jmap-group/y/download/y/b1/x', { token: TOKEN_A })).status, 200, 'free again afterwards');
+  } finally { p.server.close(); up.server.close(); }
+});
+
+test('a session that may not send gets no submission through the proxy', async () => {
+  const up = await standIn();
+  const p = await proxy({ jmap: up.jmap, sessionForToken: h => (h === tokenHash(TOKEN_A) ? { ...SESSIONS[h], canSend: () => false } : null) });
+  try {
+    const s = JSON.parse((await p.call('GET', '/jmap-group/y/session', { token: TOKEN_A })).body);
+    assert.equal(s.accounts.y.accountCapabilities[SUB], undefined);
+    const r = await p.call('POST', '/jmap-group/y/', { token: TOKEN_A, body: { using: ['urn:ietf:params:jmap:core', MAIL, SUB],
+      methodCalls: [['EmailSubmission/set', { accountId: 'y', create: { s: { emailId: 'e', identityId: 'i' } } }, 'a']] } });
+    assert.equal(r.status, 403);
+  } finally { p.server.close(); up.server.close(); }
+});
+
+test('a group is proxied only once the server found it for this session with this token', async () => {
+  const up = await standIn();
+  const p = await proxy({ jmap: up.jmap, sessionForToken: h => (h === tokenHash(TOKEN_A) ? { key: 'sa', groups: [], canSend: () => true } : null) });
+  try {
+    const r = await p.call('GET', '/jmap-group/y/session', { token: TOKEN_A });
+    assert.equal(r.status, 404, 'the real session has y, but discovery for this session did not list it');
+    assert.ok(p.logs.at(-1).endsWith('not-a-group-of-this-session'));
+  } finally { p.server.close(); up.server.close(); }
 });
