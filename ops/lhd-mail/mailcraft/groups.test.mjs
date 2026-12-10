@@ -59,8 +59,8 @@ test('an API request through a group session may only name that group account, a
     ['Email/get', { accountId: 'y', '#ids': { resultOf: 'b', name: 'Email/query', path: '/ids' } }, 'd']]);
   assert.equal(groupApiProblem(ok, 'y'), null);
   const send = (sub, extra = {}) => req([['EmailSubmission/set', { accountId: 'y', create: { s: sub }, ...extra }, 'a']], [CORE, MAIL, SUB]);
-  const G = { groupEmail: 'social-archive@example.test' };
-  assert.equal(groupApiProblem(send({ identityId: 'i1', emailId: '#e', envelope: { mailFrom: { email: 'Social-Archive@example.test', parameters: null }, rcptTo: [{ email: 'a@b.test' }, { email: 'bcc@b.test', parameters: null }] } },
+  const G = { groupEmail: 'team@example.test' };
+  assert.equal(groupApiProblem(send({ identityId: 'i1', emailId: '#e', envelope: { mailFrom: { email: 'Team@example.test', parameters: null }, rcptTo: [{ email: 'a@b.test' }, { email: 'bcc@b.test', parameters: null }] } },
     { onSuccessUpdateEmail: { '#s': { 'keywords/$draft': null } } }), 'y', G), null, 'MailCraft\'s own submission, Bcc in the envelope');
   const deep = (n) => { let v = {}; for (let i = 0; i < n; i += 1) v = { x: v }; return v; };
   const cases = {
@@ -93,17 +93,17 @@ test('an API request through a group session may only name that group account, a
     'request-key-not-allowed': [{ ...req([['Mailbox/get', { accountId: 'y' }, 'a']]), extra: 1 }],
     'not-an-object': [[]],
     'envelope-sender-not-the-group': [send({ identityId: 'i', emailId: 'e', envelope: { mailFrom: { email: 'ceo@example.test' }, rcptTo: [{ email: 'a@b.test' }] } }), 'forged envelope sender'],
-    'bad-envelope': [send({ identityId: 'i', emailId: 'e', envelope: { mailFrom: { email: 'social-archive@example.test', parameters: { AUTH: 'x' } }, rcptTo: [{ email: 'a@b.test' }] } }), 'MAIL FROM parameters'],
-    'bad-envelope ': [send({ identityId: 'i', emailId: 'e', envelope: { mailFrom: { email: 'social-archive@example.test' }, rcptTo: [{ email: 'a@b.test', parameters: { NOTIFY: 'x' } }] } }), 'RCPT parameters'],
+    'bad-envelope': [send({ identityId: 'i', emailId: 'e', envelope: { mailFrom: { email: 'team@example.test', parameters: { AUTH: 'x' } }, rcptTo: [{ email: 'a@b.test' }] } }), 'MAIL FROM parameters'],
+    'bad-envelope ': [send({ identityId: 'i', emailId: 'e', envelope: { mailFrom: { email: 'team@example.test' }, rcptTo: [{ email: 'a@b.test', parameters: { NOTIFY: 'x' } }] } }), 'RCPT parameters'],
     'submission-key-not-allowed': [send({ identityId: 'i', emailId: 'e', extra: 1 })],
     'submission-update-not-allowed': [req([['EmailSubmission/set', { accountId: 'y', update: { s1: { envelope: {} } } }, 'a']], [CORE, MAIL, SUB])],
     'envelope-required': [send({ identityId: 'i', emailId: 'e' }), 'no envelope: the sender would come from the message headers'],
     'envelope-required ': [send({ identityId: 'i', emailId: 'e', envelope: null }), 'null envelope'],
-    'bad-envelope  ': [send({ identityId: 'i', emailId: 'e', envelope: { mailFrom: { email: 'social-archive@example.test' }, rcptTo: [{ email: 'not an address' }] } }), 'recipient not an address'],
-    'bad-envelope   ': [send({ identityId: 'i', emailId: 'e', envelope: { mailFrom: { email: 'social-archive@example.test' }, rcptTo: Array.from({ length: 1001 }, (_, i) => ({ email: `r${i}@b.test` })) } }), 'over 1000 recipients'],
-    'bad-envelope    ': [send({ identityId: 'i', emailId: 'e', envelope: { mailFrom: { email: 'social-archive@example.test' }, rcptTo: [{ email: 'a@b.test' }], extra: 1 } }), 'extra envelope key'],
-    'bad-envelope     ': [send({ identityId: 'i', emailId: 'e', envelope: { mailFrom: { email: 'social-archive@example.test', name: 'x' }, rcptTo: [{ email: 'a@b.test' }] } }), 'extra mailFrom key'],
-    'bad-envelope      ': [send({ identityId: 'i', emailId: 'e', envelope: { mailFrom: { email: 'social-archive@example.test' }, rcptTo: [{ email: 'a@b.test', extra: 1 }] } }), 'extra rcptTo key'],
+    'bad-envelope  ': [send({ identityId: 'i', emailId: 'e', envelope: { mailFrom: { email: 'team@example.test' }, rcptTo: [{ email: 'not an address' }] } }), 'recipient not an address'],
+    'bad-envelope   ': [send({ identityId: 'i', emailId: 'e', envelope: { mailFrom: { email: 'team@example.test' }, rcptTo: Array.from({ length: 1001 }, (_, i) => ({ email: `r${i}@b.test` })) } }), 'over 1000 recipients'],
+    'bad-envelope    ': [send({ identityId: 'i', emailId: 'e', envelope: { mailFrom: { email: 'team@example.test' }, rcptTo: [{ email: 'a@b.test' }], extra: 1 } }), 'extra envelope key'],
+    'bad-envelope     ': [send({ identityId: 'i', emailId: 'e', envelope: { mailFrom: { email: 'team@example.test', name: 'x' }, rcptTo: [{ email: 'a@b.test' }] } }), 'extra mailFrom key'],
+    'bad-envelope      ': [send({ identityId: 'i', emailId: 'e', envelope: { mailFrom: { email: 'team@example.test' }, rcptTo: [{ email: 'a@b.test', extra: 1 }] } }), 'extra rcptTo key'],
     'other-account    ': [req([['Email/query', { accountId: 'y', filter: { '\uff41\uff43\uff43\uff4f\uff55\uff4e\uff54\uff29\uff44': 'f' } }, 'a']]), 'fullwidth key (needs NFKD)'],
   };
   for (const [want, [request, label]] of Object.entries(cases)) assert.equal(groupApiProblem(request, 'y', G), want.trim(), label ?? want);
@@ -144,11 +144,11 @@ test('encoded slashes and dot segments never reach the mail server', () => {
 
 test('the person\'s own mailbox comes first, then groups by address, each labelled as a group', () => {
   const list = mailAccounts({ email: 'ada@example.test', session: BASE + 'session' },
-    [{ id: 'y', email: 'social-archive@example.test' }, { id: 'o', email: '4u3d@example.test' }], 'LeftHandDev Mail', 'https://mail.example.test');
-  assert.deepEqual(list.map(a => a.email), ['ada@example.test', '4u3d@example.test', 'social-archive@example.test']);
+    [{ id: 'y', email: 'team@example.test' }, { id: 'o', email: 'shop@example.test' }], 'LeftHandDev Mail', 'https://mail.example.test');
+  assert.deepEqual(list.map(a => a.email), ['ada@example.test', 'shop@example.test', 'team@example.test']);
   assert.equal(list[0].session, BASE + 'session');
   assert.equal(list[1].session, 'https://mail.example.test/jmap-group/o/session');
-  assert.equal(list[2].name, 'social-archive (group)');
+  assert.equal(list[2].name, 'team (group)');
   assert.ok(list.every(a => a.bearer === true));
 });
 

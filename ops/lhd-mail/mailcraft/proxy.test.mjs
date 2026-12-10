@@ -41,7 +41,7 @@ async function standIn() {
       const call = body.methodCalls[0];
       res.writeHead(200, { 'Content-Type': 'application/json', 'Set-Cookie': 'leak=1' });
       if (call[0] === 'Principal/get') {
-        res.end(JSON.stringify({ methodResponses: [['Principal/get', { list: call[1].ids.map(id => ({ id, email: 'Social-Archive@example.test', type: 'group' })) }, call[2]]] }));
+        res.end(JSON.stringify({ methodResponses: [['Principal/get', { list: call[1].ids.map(id => ({ id, email: 'Team@example.test', type: 'group' })) }, call[2]]] }));
       } else res.end(JSON.stringify({ methodResponses: [[call[0], { accountId: call[1].accountId, list: [] }, call[2]]] }));
       return;
     }
@@ -55,7 +55,7 @@ async function standIn() {
 }
 
 const SESSIONS = {
-  [tokenHash(TOKEN_A)]: { key: 'sa', groups: [{ id: 'y', email: 'social-archive@example.test' }], canSend: () => true },
+  [tokenHash(TOKEN_A)]: { key: 'sa', groups: [{ id: 'y', email: 'team@example.test' }], canSend: () => true },
   [tokenHash(TOKEN_B)]: { key: 'sb', groups: [], canSend: () => true },
 };
 async function proxy(options) {
@@ -172,7 +172,7 @@ test('leaving a group ends access once the 60 s session cache expires', async ()
 test('discovery names groups by their own address; logs never carry a token or an address', async () => {
   const up = await standIn(); const p = await proxy({ jmap: up.jmap });
   try {
-    assert.deepEqual(await p.group.discover(TOKEN_A), [{ id: 'y', email: 'social-archive@example.test' }]);
+    assert.deepEqual(await p.group.discover(TOKEN_A), [{ id: 'y', email: 'team@example.test' }]);
     assert.deepEqual(await p.group.discover(TOKEN_B), []);
     assert.deepEqual(await p.group.discover('unknown-token-cccccccccccccc'), [], 'trouble means no groups, never an error');
     await p.call('GET', '/jmap-group/y/session', { token: TOKEN_B });
@@ -200,10 +200,10 @@ test('with no groups the page hands MailCraft exactly today\'s single account, a
   assert.deepEqual(JSON.parse(JSON.stringify(single.api.accounts)), [{ email: 'ada@example.test', session: opts.jmapHref, bearer: true, name: 'LeftHandDev Mail' }]);
   assert.equal(await single.api.secret('ada@example.test', opts.jmapHref), 'tok');
   await assert.rejects(single.api.secret('ada@example.test', 'https://mail.example.test/jmap-group/y/session'));
-  const withGroup = run(hostedMailbox({ email: 'ada@example.test', binding: 'b' }, [{ id: 'y', email: 'social-archive@example.test' }], opts));
-  assert.deepEqual(JSON.parse(JSON.stringify(withGroup.api.accounts.map(a => a.email))), ['ada@example.test', 'social-archive@example.test']);
+  const withGroup = run(hostedMailbox({ email: 'ada@example.test', binding: 'b' }, [{ id: 'y', email: 'team@example.test' }], opts));
+  assert.deepEqual(JSON.parse(JSON.stringify(withGroup.api.accounts.map(a => a.email))), ['ada@example.test', 'team@example.test']);
   assert.equal(withGroup.api.accounts[1].session, 'https://mail.example.test/jmap-group/y/session');
-  assert.equal(await withGroup.api.secret('social-archive@example.test', 'https://mail.example.test/jmap-group/y/session'), 'tok');
+  assert.equal(await withGroup.api.secret('team@example.test', 'https://mail.example.test/jmap-group/y/session'), 'tok');
   await assert.rejects(withGroup.api.secret('other@example.test', 'https://mail.example.test/jmap-group/z/session'));
 });
 

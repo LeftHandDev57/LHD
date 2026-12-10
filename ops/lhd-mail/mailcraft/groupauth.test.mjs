@@ -16,7 +16,7 @@ function setup(extraEnv = {}) {
   const live = (map, id) => { const s = map.get(id); if (s?.expires > clock) return s; map.delete(id); return undefined; };
   const auth = createGroupAuth({ sessions, live, settings: loadConfig({ ...env, ...extraEnv }), now: () => clock });
   const open = (id, binding) => {
-    const session = { id, binding, expires: clock + 8 * 3600_000, groups: [{ id: 'y', email: 'social-archive@example.test' }] };
+    const session = { id, binding, expires: clock + 8 * 3600_000, groups: [{ id: 'y', email: 'team@example.test' }] };
     sessions.set(id, session);
     auth.register(session);
     return session;
@@ -30,8 +30,8 @@ test('a token issued to a live session names that session, its groups and its se
   auth.tokenIssued(s, 'tok-1', 300);
   const found = auth.sessionForToken(tokenHash('tok-1'));
   assert.equal(found.key, 'b1');
-  assert.deepEqual(found.groups, [{ id: 'y', email: 'social-archive@example.test' }]);
-  assert.equal(found.canSend('social-archive@example.test'), true, 'MAIL_SENDING_ACCOUNTS defaults to everyone');
+  assert.deepEqual(found.groups, [{ id: 'y', email: 'team@example.test' }]);
+  assert.equal(found.canSend('team@example.test'), true, 'MAIL_SENDING_ACCOUNTS defaults to everyone');
   assert.equal(auth.sessionForToken(tokenHash('never-issued')), null);
 });
 
@@ -40,7 +40,7 @@ test('sending permission follows MAIL_SENDING_ACCOUNTS', () => {
   const s = open('c1', 'b1');
   auth.tokenIssued(s, 'tok-1', 300);
   const found = auth.sessionForToken(tokenHash('tok-1'));
-  assert.equal(found.canSend('social-archive@example.test'), false);
+  assert.equal(found.canSend('team@example.test'), false);
   assert.equal(found.canSend('zed@example.test'), true);
 });
 
