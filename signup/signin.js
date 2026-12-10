@@ -200,7 +200,9 @@ const base = {
   nonce: query.get('nonce') ?? '',
   scopes: (query.get('scope') || 'openid').split(' ').filter(Boolean),
   code_challenge: query.get('code_challenge') ?? '',
-  code_challenge_method: query.get('code_challenge_method') ?? 'S256',
+  // Only with a challenge: Rauthy refuses any method for a client without PKCE (a confidential app
+  // that sends no challenge, such as Postiz), and a method alone means nothing.
+  code_challenge_method: query.get('code_challenge') ? (query.get('code_challenge_method') ?? 'S256') : '',
 };
 appState = base.state;
 // prompt (OpenID Connect): none = never show a form, login = ask again even if signed in.
