@@ -1,10 +1,12 @@
 {
-  const { binding, ...account } = hostedMailbox;
+  const { binding, groups = [], ...account } = hostedMailbox;
+  // The person's own mailbox, then any group mailboxes they belong to (all with the same LeftHandDev token).
+  const accounts = [account, ...groups];
 
   window.mailcraftJmap = {
-    accounts: [account],
+    accounts,
     async secret(email, session) {
-      if (email !== account.email || session !== account.session) {
+      if (!accounts.some(a => a.email === email && a.session === session)) {
         throw new Error('Mailbox credential does not match.');
       }
       const response = await fetch('/auth/token', {

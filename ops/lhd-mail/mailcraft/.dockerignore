@@ -3,6 +3,8 @@
 !package-lock.json
 !server.mjs
 !lib.mjs
+!groups.mjs
+!groupauth.mjs
 !bridge.js
 !progress.js
 !dist/

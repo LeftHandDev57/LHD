@@ -4,8 +4,10 @@ import { readdir, readFile, stat } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import * as oidc from 'openid-client';
+import { createGroupMail } from './groups.mjs';
+import { createGroupAuth } from './groupauth.mjs';
 import {
-  MAX_APP_PASSWORDS, addNonce, cleanCredentialId, denialReason, cleanDescription, confirmMailbox, decorateUpstream, escapeHtml, loadConfig, securityHeaders,
+  MAX_APP_PASSWORDS, addNonce, cleanCredentialId, denialReason, hostedMailbox, within, cleanDescription, confirmMailbox, decorateUpstream, escapeHtml, loadConfig, securityHeaders,
   switcherMarkup,
 } from './lib.mjs';
 
@@ -52,6 +54,29 @@ async function jmapSession(token) {
   return response.json();
 }
 
+// Ties proxied group requests to signed-in sessions by the bearer this server issued (see groupauth.mjs).
+const groupAuth = createGroupAuth({ sessions, live, settings });
+
+const groupMail = createGroupMail({ jmap, siteOrigin: site.origin, sessionForToken: groupAuth.sessionForToken,
+  tokenRejected: groupAuth.tokenRejected, log: (what, word) => console.warn(what, word) });
+const GROUPS_TTL = 5 * 60 * 1000;
+const GROUPS_WAIT = 1500;
+
+// The person's group mailboxes for the page, found with their own token and cached on the session. The page
+// waits at most GROUPS_WAIT for them: a slower answer is kept for the next load, and the page shows the
+// person's own mailbox meanwhile, as before.
+async function groupsFor(session) {
+  if (session.groupsAt > Date.now() - GROUPS_TTL) return session.groups;
+  session.groupsPending ??= (async () => {
+    let groups = [];
+    try { groups = await groupMail.discover(await accessToken(session)); } catch { groups = []; }
+    session.groups = groups;
+    session.groupsAt = Date.now();
+    return groups;
+  })().finally(() => { session.groupsPending = undefined; });
+  return within(session.groupsPending, GROUPS_WAIT, () => session.groups ?? []);
+}
+
 async function mailboxFor(config, token, subject) {
   return confirmMailbox(settings, {
     userInfo: (accessToken, sub) => oidc.fetchUserInfo(config, accessToken, sub),
@@ -83,6 +108,7 @@ setInterval(() => {
   for (const map of [logins, sessions]) {
     for (const key of map.keys()) live(map, key);
   }
+  groupAuth.prune();
 }, 60_000).unref();
 
 function send(res, status, content, type = 'text/plain; charset=utf-8') {
@@ -190,6 +216,7 @@ function saveToken(session, tokens) {
   }
   session.access = tokens.access_token;
   session.refresh = tokens.refresh_token;
+  groupAuth.tokenIssued(session, tokens.access_token, tokens.expires_in);
   session.refreshAt = Date.now() + Math.max(0, tokens.expires_in - 30) * 1000;
 }
 
@@ -345,13 +372,11 @@ const assetTypes = {
 const bridge = await readFile(new URL('./bridge.js', import.meta.url), 'utf8');
 const progress = await readFile(new URL('./progress.js', import.meta.url), 'utf8');
 
-function mailPage(res, session) {
+function mailPage(res, session, groups = []) {
   const nonce = id();
   const switcher = switcherMarkup(settings, nonce, session.email);
-  const account = JSON.stringify({
-    email: session.email, session: jmap.href, bearer: true, name: title,
-    binding: session.binding,
-  }).replaceAll('<', '\\u003c');
+  // Group mailboxes (if any) follow the person's own; with none, the page is exactly as before.
+  const account = JSON.stringify(hostedMailbox(session, groups, { title, jmapHref: jmap.href, siteOrigin: site.origin })).replaceAll('<', '\\u003c');
   const markup = upstreamHtml.replace('<title>MailCraft</title>', `<title>${escapeHtml(title)}</title>`)
     .replace('</head>', `<style>
 #lhd-mail-header { height: 42px; display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 0 1rem; font: 14px system-ui, sans-serif }
@@ -388,6 +413,10 @@ const server = createServer(async (req, res) => {
       return send(res, 403, 'Use the mail page to continue.');
     }
 
+    if (path.startsWith('/jmap-group/')) {
+      await groupMail.handle(req, res, url);
+      return;
+    }
     if (req.method === 'GET' && path === '/healthz') {
       return json(res, 200, { configured: Boolean(secret) });
     }
@@ -425,10 +454,11 @@ const server = createServer(async (req, res) => {
         const claim = tokens.claims();
         if (!claim?.sub) throw Object.assign(new Error('Missing Rauthy subject.'), { reason: 'no-subject-claim' });
         const email = await mailboxFor(config, tokens.access_token, claim.sub);
-        const newSession = { email, subject: claim.sub, binding: id(), expires: Date.now() + sessionLifetime * 1000 };
-        saveToken(newSession, tokens);
         const newId = id();
+        const newSession = { id: newId, email, subject: claim.sub, binding: id(), expires: Date.now() + sessionLifetime * 1000 };
+        saveToken(newSession, tokens);
         sessions.set(newId, newSession);
+        groupAuth.register(newSession);
         res.setHeader('Set-Cookie', [cookie(loginCookie, '', 0), cookie(sessionCookie, newId, sessionLifetime)]);
         return login.popup ? popupDone(res) : redirect(res, '/?empty');
       } catch (error) {
@@ -496,7 +526,7 @@ const server = createServer(async (req, res) => {
     if (req.method === 'GET' && path === '/') {
       if (!session) return landing(res, 200);
       if (url.search !== '?empty' && url.search !== '?empty&webgl') return redirect(res, '/?empty');
-      return mailPage(res, session);
+      return mailPage(res, session, await groupsFor(session));
     }
     const file = path.slice(1);
     const type = assetTypes[file.split('.').pop()];
