@@ -490,6 +490,42 @@ test('signed in already, an app with no nonce: the empty value is left out of th
   assert.deepEqual(page.assigned, [redirectTo]);
 });
 
+// ---- Apps without PKCE (a confidential client such as Postiz sends no code_challenge) ----------------------
+// Rauthy 0.38 refuses a code_challenge_method for a client that has no challenge configured
+// ("'code_challenge' not enabled for this client"), so the page must not invent one.
+const noPkceQuery = 'client_id=no-pkce-app&redirect_uri=https%3A%2F%2Fapp.example%2Fsettings&response_type=code&scope=openid+profile+email&state=s';
+const refusesMethod = ok => body => ('code_challenge_method' in body || 'code_challenge' in body) ? json({ error: 'BadRequest' }, 400) : ok();
+
+test('an app without PKCE, signed in already: no code_challenge and no code_challenge_method are sent', async () => {
+  const page = await signInPage({ loginAction: 'Refresh', leaves: true, routes: { [refreshPath]: refusesMethod(accepted) }, appQuery: noPkceQuery });
+  assert.deepEqual(page.calls[1].body, { client_id: 'no-pkce-app', redirect_uri: 'https://app.example/settings', state: 's', scopes: ['openid', 'profile', 'email'] });
+  assert.deepEqual(page.assigned, [redirectTo]);
+});
+
+test('an app without PKCE, password sign-in: no code_challenge and no code_challenge_method are sent', async () => {
+  const page = await signInPage({ email: 'me@lefthanddev.com', password: 'pw', appQuery: noPkceQuery,
+    routes: { [authorizePath]: refusesMethod(accepted) } });
+  const authorized = page.calls.find(call => call.path === authorizePath && call.body);
+  assert.ok(!('code_challenge' in authorized.body));
+  assert.ok(!('code_challenge_method' in authorized.body));
+  assert.equal(authorized.body.client_id, 'no-pkce-app');
+  assert.deepEqual(page.assigned, [redirectTo]);
+});
+
+test('a stray code_challenge_method without a challenge is dropped', async () => {
+  const page = await signInPage({ loginAction: 'Refresh', leaves: true, routes: { [refreshPath]: refusesMethod(accepted) },
+    appQuery: noPkceQuery + '&code_challenge_method=S256' });
+  assert.ok(!('code_challenge_method' in page.calls[1].body));
+  assert.deepEqual(page.assigned, [redirectTo]);
+});
+
+test('a PKCE app that sends a challenge but no method still gets S256, as before', async () => {
+  const page = await signInPage({ loginAction: 'Refresh', leaves: true, routes: { [refreshPath]: accepted },
+    appQuery: 'client_id=rashio&redirect_uri=https%3A%2F%2Frashio.app%2Fcb&state=s&code_challenge=x&scope=openid' });
+  assert.equal(page.calls[1].body.code_challenge, 'x');
+  assert.equal(page.calls[1].body.code_challenge_method, 'S256');
+});
+
 test('signed in already, but Rauthy will not continue: the form comes back so the person can sign in', async () => {
   const page = await signInPage({ loginAction: 'Refresh', routes: { [refreshPath]: refusedRefresh }, action: 'none' });
   assert.deepEqual(page.assigned, []);
