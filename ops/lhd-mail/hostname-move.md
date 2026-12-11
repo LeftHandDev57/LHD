@@ -11,7 +11,7 @@ server, so mail apps already set up with it keep working. New apps discover smtp
 - The MTA-STS policy at `https://mta-sts.lefthanddev.com/.well-known/mta-sts.txt` can be fetched. It's in
   **testing** mode, so it never blocks mail.
 
-The server still greets as smtp.huffpalmer.fyi, to match its reverse DNS. An MX name doesn't have to match the greeting.
+The server now also greets as smtp.lefthanddev.com, which matches its reverse DNS. The old name smtp.huffpalmer.fyi is being retired; switch any mail app still set to it.
 
 The full change record (server settings, proxy routes, checks and undo steps) is kept in the private ops notes, not in
 this public repo.

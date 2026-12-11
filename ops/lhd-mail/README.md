@@ -1,6 +1,6 @@
 # LeftHandDev Mail
 
-LeftHandDev Mail is MailCraft signed in with a LeftHandDev account, running against the main mail server. It replaces the pilot described further down. The same server code runs both; `compose.mail.yaml` configures LeftHandDev Mail and `compose.webmail.yaml` configures the pilot.
+LeftHandDev Mail is MailCraft signed in with a LeftHandDev account, running against the main mail server. `compose.mail.yaml` configures it. (It replaced an earlier pilot, now retired and removed from this folder.)
 
 ## How it works
 
@@ -86,73 +86,3 @@ All settings are environment variables. The client id, the group and the JMAP se
 ```sh
 cd mailcraft && npm test
 ```
-
-# LHD Mail pilot (being retired)
-
-Offer activation after an invited user opts in and completes [LeftHandDev signup](https://lefthanddev.com/signup). Review the completed signup in D1, provision a pilot mailbox, and grant that existing Rauthy account access to LHD Mail. Open the pilot webmail with the same LeftHandDev login.
-
-New pilot mailboxes receive mail only by default. For accounts enrolled from standard signup, the user's Stalwart mailing list keeps the verified external recovery address and delivers a second copy to the pilot mailbox. Rauthy sends its reset link to the account's LeftHandDev address, so the recovery inbox continues to receive it. Forwarding-only users continue to receive mail through the standard signup path.
-
-## Services
-
-- The public MX stays on the existing Stalwart instance. The pilot uses the same Stalwart release and a separate datastore. Only the pilot Stalwart uses the Rauthy OIDC directory.
-- The pilot runs MailCraft web with a small authentication service. Rauthy restricts the OAuth client to the pilot group. The authentication service checks exact group membership and the verified address, then checks the mailbox in JMAP. Stalwart checks the client audience and the email scope.
-- The edge relay routes only `lhd-pilot.internal` over the Docker network. The pilot's SMTP listener is private. The pilot's JMAP endpoint accepts bearer tokens and CORS preflights through Traefik. The recovery admin API is available on the VPS loopback socket.
-
-Stalwart 0.16.27 routes Basic authentication through the default external directory when one is configured. That setting on the existing server would affect its existing password logins. Separate instances keep the two authentication configurations independent. The pilot pins the upstream MailCraft web build and uses Authorization Code with S256 PKCE, state, and nonce. Refresh tokens stay in the pilot server. MailCraft starts in its ephemeral mode so mail is held in the open tab without caching it to browser storage. Sign-out ends the MailCraft session and revokes the refresh token without signing out other LeftHandDev apps.
-
-## Deploy the pilot
-
-1. Deploy `compose.yaml`, `stalwart.json`, and `pilot.py` to a protected directory on the VPS. Store an independent Stalwart recovery credential as `username:password` in a mode-0600 file named `pilot-admin`. Set `PILOT_STALWART_ADMIN` in a mode-0600 Compose `.env` file to the same value. Run:
-
-   ```sh
-   docker compose up -d lhd-mail-pilot-stalwart
-   python3 pilot.py --pilot-admin-file pilot-admin initialize
-   ```
-
-2. In Rauthy, create the `lhd-mail-pilot-enabled` group with no initial members. Register the confidential OIDC client `lhd-mail-pilot`, named **LHD Mail**, with group prefix `lhd-mail-pilot-enabled`. Reserve that prefix for this group. Enable Authorization Code and Refresh Token. Require S256 PKCE, use RS256 for both tokens, and set allowed and default scopes to `openid email groups`. Use an access token lifetime of 300 seconds, the exact callback `https://pilot-mail.lefthanddev.com/auth/callback`, and allowed origin `https://pilot-mail.lefthanddev.com`. Create and verify the group restriction before enabling sign-in.
-3. Build the pinned MailCraft browser app with `./mailcraft/build-web.sh` on a workstation with Git, Rust, the `wasm32-unknown-unknown` target, and Trunk. Copy `mailcraft/` and its generated `dist/` to the pilot directory on the VPS. Store the Rauthy client secret as `PILOT_OIDC_SECRET` in the protected Compose `.env`. Also set `PILOT_CLIENT_ID` and `PILOT_GROUP` there (the client id and group above); the shared server code refuses to start without them. Bring up the frontend with both Compose files:
-
-   ```sh
-   docker compose -f compose.yaml -f compose.webmail.yaml up -d --build
-   curl --fail http://127.0.0.1:18743/healthz
-   ```
-
-   The service can start privately before the client secret is available. During staging, the health endpoint reports `configured: false` and the frontend shows a setup message.
-
-4. Point the two pilot hosts to the existing Traefik ingress. Merge the entries in `traefik.example.yaml` into the existing dynamic configuration. It uses the existing VPS convention for TLS to a Stalwart container with a self-signed certificate. Back up the current config first and check both hosts. Keep the public MX and its DNS records in place.
-5. Before the first activation, verify that the production MX can resolve and reach the pilot Stalwart container over the private Docker network. Save the existing `x:MtaOutboundStrategy/get` singleton and routes, then install the relay:
-
-   ```sh
-   python3 pilot.py --edge-admin-file edge-admin install-edge-route
-   ```
-
-   Use a mode-0600 credential file for the edge administrator. The script prepends one exact-domain rule and retains the current rule order and default. It reloads settings after saving. Verify a normal production SMTP recipient still receives mail before using the pilot.
-
-## Activate an invited user
-
-1. Obtain the invitee's opt-in. Export one completed signup to a protected JSON file from the existing D1 database. Include only `id`, `name`, `recovery_email`, `verified_at`, `alias_id`, and `rauthy_id`. Use a separate Rauthy API key with **Users / Read** in a mode-0600 file.
-2. Run the activation command from the VPS.
-
-   ```sh
-   python3 pilot.py --pilot-admin-file pilot-admin --edge-admin-file edge-admin \
-     activate --signup-file approved-signup.json --rauthy-read-key-file rauthy-read-key
-   ```
-
-   The script checks that the original forwarding list and verified Rauthy user match the signup record. It creates a quota-limited mailbox before adding the private delivery target. It can be retried if those records still match.
-3. Add the verified Rauthy user to `lhd-mail-pilot-enabled`, retaining their current roles and groups. Have the user sign in at `https://pilot-mail.lefthanddev.com/`. Verify a controlled message arrives in the pilot inbox and external recovery inbox. Verify a normal non-pilot user is denied at the pilot login and can still use their existing app or mail login. Check that the activated account has no mail submission capability.
-4. To reverse the activation, remove the pilot group membership, then run `python3 pilot.py --edge-admin-file edge-admin remove-copy --signup-file approved-signup.json`. This keeps the external recovery recipient and mailbox data. If the account email changes, reverse the activation and review the new verified address before re-enrolling.
-
-The pilot mailbox volume contains users' new messages. Include it in the VPS backup and restore procedure before enrolling users. Enable outbound sending individually after validating sender policies, DKIM, and deliverability.
-
-## First live pilot account
-
-The first pilot used an existing Stalwart mailbox. Its active Sieve rule keeps local delivery and redirects a copy through a private mailing list to the verified recovery address and the pilot mailbox. The original Sieve rule was retained for rollback. The standard signup activation command applies to forwarding lists.
-
-The live Gmail round trip passed. Gmail received a message submitted by the pilot, and its reply appeared in the pilot mailbox with an `In-Reply-To` header matching the original message.
-
-## Outbound pilot
-
-MailCraft accepts a mailbox with the JMAP submission capability only when the account is listed in `PILOT_SENDING_ACCOUNTS`. Grant only `jmapEmailSubmissionCreate` on the selected pilot mailbox. The active pilot relay matches authenticated queue messages with that exact envelope sender and submits them to the existing Stalwart server over TLS on port 465. The relay credential is an app password for that sender with only `authenticate` and `emailSend` permissions. Keep primary inbox access, DNS signing, and final delivery on the existing server.
-
-To revert the test, restore the pilot mailbox's `jmapEmailSubmissionCreate` deny permission first, remove the account from `PILOT_SENDING_ACCOUNTS`, and redeploy MailCraft. Remove the pilot relay rule and route after its queued submissions clear, then revoke the dedicated app password. The VPS keeps the previous route and app password ID in the protected outbound relay record.
