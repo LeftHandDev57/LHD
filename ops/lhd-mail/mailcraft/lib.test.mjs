@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   cleanCredentialId, cleanDescription, confirmMailbox, decorateUpstream, loadConfig, profileAllowed, securityHeaders, switcherMarkup,
-  FRAMED_REMOVE, addNonce, denialReason, profileProblem,
+  FRAMED_REMOVE, addNonce, denialReason, profileProblem, mailboxClaim,
 } from './lib.mjs';
 
 const env = {
@@ -181,4 +181,66 @@ test('a refused sign-in names the failing check, never the address or free text'
   assert.equal(denialReason(Object.assign(new Error('x'), { code: 'OAUTH_RESPONSE_BODY_ERROR', error: 'invalid_grant', status: 400 })), 'OAUTH_RESPONSE_BODY_ERROR invalid_grant http-400');
   assert.equal(denialReason(Object.assign(new Error('ada@lefthanddev.com is bad'), { error: 'ada@lefthanddev.com token=abc def' })), 'Error');
   assert.doesNotMatch(denialReason({ reason: 'ada@lefthanddev.com', code: 'a b' }), /@|\s/);
+});
+
+// A token whose payload is `claims` (the signature part is never read here; the mail server verifies it).
+const jwt = claims => ['e30', Buffer.from(JSON.stringify(claims)).toString('base64url'), 'sig'].join('.');
+const client = { email: 'jane@example.org', email_verified: true, groups: ['mail-users'] };
+
+test('the mailbox claim is read like the mail server reads it: an address, or else the email', () => {
+  assert.equal(mailboxClaim(jwt({ mailbox: 'hello@theirshop.test' })), 'hello@theirshop.test');
+  assert.equal(mailboxClaim(jwt({ email: 'ada@lefthanddev.com' })), null);
+  assert.equal(mailboxClaim(jwt({ mailbox: '' })), null);
+  assert.equal(mailboxClaim(jwt({ mailbox: 'no-at-sign' })), null);
+  assert.equal(mailboxClaim(jwt({ mailbox: ['hello@theirshop.test'] })), null);
+  assert.equal(mailboxClaim(jwt({ custom: { mailbox: 'hello@theirshop.test' } })), null, 'only the root claim counts');
+  assert.equal(mailboxClaim(jwt([1, 2])), null);
+  for (const bad of [undefined, null, '', 'opaque-token', 'a.b', 'a.!!!.c', 'a.b.c.d']) assert.equal(mailboxClaim(bad), null, String(bad));
+});
+
+test('a client signs in with their own account and reads only the admin-linked mailbox', async () => {
+  const token = jwt({ mailbox: 'hello@theirshop.test' });
+  const deps = session => ({ userInfo: async () => client, jmapSession: async () => session });
+  assert.equal(await confirmMailbox(config, deps(mailbox('hello@theirshop.test')), token, 's'), 'hello@theirshop.test');
+  // the mail server must have opened exactly that mailbox, personal and writable
+  await assert.rejects(confirmMailbox(config, deps(mailbox('jane@example.org')), token, 's'), /provisioned/);
+  await assert.rejects(confirmMailbox(config, deps(mailbox('ada@lefthanddev.com')), token, 's'), /provisioned/);
+  const shared = mailbox('hello@theirshop.test'); shared.accounts.a.isPersonal = false;
+  await assert.rejects(confirmMailbox(config, deps(shared), token, 's'), /provisioned/);
+  // without the claim, the same account gets exactly today's answer: refused before any mail server call
+  let calls = 0;
+  await assert.rejects(confirmMailbox(config, { userInfo: async () => client, jmapSession: async () => { calls += 1; return mailbox('jane@example.org'); } }, jwt({}), 's'), /membership/);
+  assert.equal(calls, 0);
+});
+
+test('the claim never skips the verified-email and exact-group checks, and must be a plain address', async () => {
+  const good = 'hello@theirshop.test';
+  assert.equal(profileProblem(config, client, good), null);
+  assert.equal(profileProblem(config, { ...client, email_verified: false }, good), 'email-not-verified');
+  assert.equal(profileProblem(config, { ...client, groups: ['mail-users-pilot'] }, good), 'not-in-mail-group');
+  assert.equal(profileProblem(config, { ...client, groups: [] }, good), 'not-in-mail-group');
+  for (const bad of ['Hello@theirshop.test', 'hello@theirshop', 'a b@theirshop.test', 'hello@theirshop.test.', '"x"@theirshop.test', 'hello@-shop.test', 'x@y@theirshop.test', `${'a'.repeat(250)}@b.test`]) {
+    assert.equal(profileProblem(config, client, bad), 'bad-mailbox-claim', bad);
+  }
+  for (const profile of [{ ...client, email_verified: false }, { ...client, groups: ['mail-users-plus'] }]) {
+    let calls = 0;
+    await assert.rejects(confirmMailbox(config, { userInfo: async () => profile, jmapSession: async () => { calls += 1; return mailbox(good); } }, jwt({ mailbox: good }), 's'), /membership/);
+    assert.equal(calls, 0, 'refused before the mail server, which would create the mailbox');
+  }
+});
+
+test('staff are unchanged: no claim, or a claim equal to their own address', async () => {
+  const deps = { userInfo: async () => member, jmapSession: async () => mailbox() };
+  assert.equal(await confirmMailbox(config, deps, jwt({ email: member.email }), 's'), 'ada@lefthanddev.com');
+  assert.equal(await confirmMailbox(config, deps, jwt({ mailbox: 'ada@lefthanddev.com' }), 's'), 'ada@lefthanddev.com');
+  assert.equal(await confirmMailbox(config, deps, jwt({ mailbox: '' }), 's'), 'ada@lefthanddev.com');
+  assert.equal(await confirmMailbox(config, deps, 'opaque', 's'), 'ada@lefthanddev.com');
+});
+
+test('sending approval is keyed on the mailbox address, not the sign-in email', async () => {
+  const sender = mailbox('hello@theirshop.test', { 'urn:ietf:params:jmap:submission': {} });
+  const deps = { userInfo: async () => client, jmapSession: async () => sender };
+  const token = jwt({ mailbox: 'hello@theirshop.test' });
+  await assert.rejects(confirmMailbox(loadConfig({ ...env, MAIL_SENDING_ACCOUNTS: 'jane@example.org' }), deps, token, 's'), /provisioned/);
+  assert.equal(await confirmMailbox(loadConfig({ ...env, MAIL_SENDING_ACCOUNTS: 'hello@theirshop.test' }), deps, token, 's'), 'hello@theirshop.test');
 });

@@ -85,13 +85,40 @@ function escapeRegExp(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+const PLAIN_MAILBOX = /^[a-z0-9]+(?:[.-][a-z0-9]+)*@[a-z0-9]+(?:-[a-z0-9]+)*(?:\.[a-z0-9]+(?:-[a-z0-9]+)*)+$/;
+
+// A client mailbox on the client's own domain is linked to the person's existing LeftHandDev account by an
+// admin-only identity-provider attribute, `mailbox`, which the provider puts at the root of the access token.
+// The mail server picks the account the same way: the `mailbox` claim when it holds an address (contains "@"),
+// otherwise the email claim. Returns the claim when the server would use it, else null (no claim, not a string,
+// or no "@": the server falls back to the email, and so does this page).
+// The access token comes straight from the provider's token endpoint and is the token the mail server verifies,
+// so its payload is read here without checking the signature; the mail server's answer is still compared with it.
+export function mailboxClaim(accessToken) {
+  if (typeof accessToken !== 'string') return null;
+  const parts = accessToken.split('.');
+  if (parts.length !== 3) return null;
+  let payload;
+  try {
+    payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
+  } catch {
+    return null;
+  }
+  const claim = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload.mailbox : undefined;
+  return typeof claim === 'string' && claim.includes('@') ? claim : null;
+}
+
 // The gate that must pass BEFORE any JMAP call: Stalwart creates a mailbox just in time for any
 // accepted token whose address is on one of its local domains, and it never checks email_verified.
 // Which part of the profile gate fails, as a fixed word for the log (never the address itself), or null.
-export function profileProblem(config, profile) {
+// `claimed` is mailboxClaim(token): an admin-set client mailbox, which may be on any domain the mail server hosts
+// (the mail server refuses others); without one, the person's own email must be on the mail domain, as before.
+export function profileProblem(config, profile, claimed = null) {
   const address = new RegExp('^[a-z0-9]+(?:[.-][a-z0-9]+)*@' + escapeRegExp(config.domain) + '$');
   if (profile?.email_verified !== true) return 'email-not-verified';
-  if (typeof profile.email !== 'string' || !address.test(profile.email)) return 'address-not-on-mail-domain';
+  if (claimed !== null) {
+    if (typeof claimed !== 'string' || !PLAIN_MAILBOX.test(claimed) || claimed.length > 254) return 'bad-mailbox-claim';
+  } else if (typeof profile.email !== 'string' || !address.test(profile.email)) return 'address-not-on-mail-domain';
   if (!Array.isArray(profile.groups) || !profile.groups.includes(config.group)) return 'not-in-mail-group';
   return null;
 }
@@ -104,24 +131,27 @@ export function sendingAllowed(config, email) {
   return config.sendingAll || config.sendingAccounts.has(email);
 }
 
+// Returns the mailbox address this session reads: the admin-set `mailbox` claim, or else the person's email.
 export async function confirmMailbox(config, deps, token, subject) {
   const profile = await deps.userInfo(token, subject);
-  const problem = profileProblem(config, profile);
+  const claimed = mailboxClaim(token);
+  const problem = profileProblem(config, profile, claimed);
   if (problem) {
     throw Object.assign(new Error('Mail membership is required.'), { reason: problem });
   }
+  const address = claimed ?? profile.email;
   const mailbox = await deps.jmapSession(token);
   const mailId = mailbox?.primaryAccounts?.['urn:ietf:params:jmap:mail'];
   const account = mailbox?.accounts?.[mailId];
-  const mailboxProblem = mailbox?.username !== profile.email ? 'mailbox-address-mismatch'
+  const mailboxProblem = mailbox?.username !== address ? 'mailbox-address-mismatch'
     : !account?.isPersonal ? 'mailbox-not-personal'
     : account.isReadOnly ? 'mailbox-read-only'
-    : account.accountCapabilities?.['urn:ietf:params:jmap:submission'] && !sendingAllowed(config, profile.email) ? 'sending-not-approved'
+    : account.accountCapabilities?.['urn:ietf:params:jmap:submission'] && !sendingAllowed(config, address) ? 'sending-not-approved'
     : null;
   if (mailboxProblem) {
     throw Object.assign(new Error('A provisioned mailbox with approved capabilities is required.'), { reason: mailboxProblem });
   }
-  return profile.email;
+  return address;
 }
 
 export function frameAncestors(config) {
