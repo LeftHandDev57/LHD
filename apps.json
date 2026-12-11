@@ -13,7 +13,8 @@
       "group": "workspace",
       "mark": "M",
       "color": "#1d4f91",
-      "short": "Mail"
+      "short": "Mail",
+      "for": "People with a LeftHandDev mailbox."
     },
     {
       "id": "cloud",
@@ -27,7 +28,8 @@
       "group": "workspace",
       "mark": "C",
       "color": "#00646e",
-      "short": "Cloud"
+      "short": "Cloud",
+      "for": "Invited LeftHandDev accounts that want somewhere to keep files."
     },
     {
       "id": "bookshelf",
@@ -40,7 +42,8 @@
       "privacy": "/privacy/bookshelf",
       "group": "apps",
       "mark": "bS",
-      "color": "#4e2a84"
+      "color": "#4e2a84",
+      "for": "Students reading for a course, and the teachers who assign the reading."
     },
     {
       "id": "rashio",
@@ -53,7 +56,8 @@
       "privacy": "/privacy/rashio",
       "group": "apps",
       "mark": "rS",
-      "color": "#9b1c4a"
+      "color": "#9b1c4a",
+      "for": "Students in an introductory statistics course, and their teachers."
     },
     {
       "id": "vershion",
@@ -66,7 +70,8 @@
       "privacy": "/privacy#vershion",
       "group": "apps",
       "mark": "vS",
-      "color": "#1f6f43"
+      "color": "#1f6f43",
+      "for": "Teachers who write and print tests."
     },
     {
       "id": "dad",
@@ -79,7 +84,8 @@
       "privacy": "/privacy#vershion",
       "group": "apps",
       "mark": "DAD",
-      "color": "#245a7a"
+      "color": "#245a7a",
+      "for": "Teachers building assessments."
     },
     {
       "id": "officecraft",
@@ -92,7 +98,8 @@
       "privacy": "/privacy#officecraft",
       "group": "apps",
       "mark": "oc",
-      "color": "#8a3b12"
+      "color": "#8a3b12",
+      "for": "Anyone who needs to open or edit everyday documents."
     },
     {
       "id": "inishial",
@@ -105,7 +112,8 @@
       "privacy": "/privacy/inishial",
       "group": "apps",
       "mark": "iS",
-      "color": "#6b3fa0"
+      "color": "#6b3fa0",
+      "for": "Teachers, students and the parents or guardians who sign the syllabus."
     },
     {
       "id": "shcode",
@@ -118,7 +126,8 @@
       "privacy": "/privacy/shcode",
       "group": "apps",
       "mark": "sS",
-      "color": "#7a4b00"
+      "color": "#7a4b00",
+      "for": "Students learning JavaScript, and the teachers who run the class."
     },
     {
       "id": "4u3d",
@@ -131,7 +140,8 @@
       "privacy": "/privacy/4u3d",
       "group": "apps",
       "mark": "4U",
-      "color": "#3a4a5c"
+      "color": "#3a4a5c",
+      "for": "Customers of a small 3D-printing shop."
     }
   ]
 }
