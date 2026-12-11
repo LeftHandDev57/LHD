@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
   cleanCredentialId, cleanDescription, confirmMailbox, decorateUpstream, loadConfig, profileAllowed, securityHeaders, switcherMarkup,
-  FRAMED_REMOVE, addNonce, denialReason, profileProblem, mailboxClaim,
+  FRAMED_REMOVE, addNonce, denialReason, profileProblem, mailboxClaim, confirmSameMailbox,
 } from './lib.mjs';
 
 const env = {
@@ -243,4 +243,39 @@ test('sending approval is keyed on the mailbox address, not the sign-in email', 
   const token = jwt({ mailbox: 'hello@theirshop.test' });
   await assert.rejects(confirmMailbox(loadConfig({ ...env, MAIL_SENDING_ACCOUNTS: 'jane@example.org' }), deps, token, 's'), /provisioned/);
   assert.equal(await confirmMailbox(loadConfig({ ...env, MAIL_SENDING_ACCOUNTS: 'hello@theirshop.test' }), deps, token, 's'), 'hello@theirshop.test');
+});
+
+test('a link can never hand someone a staff mailbox on the mail domain', async () => {
+  assert.equal(profileProblem(config, client, 'ada@lefthanddev.com'), 'staff-mailbox-claim');
+  assert.equal(profileProblem(config, member, 'ada@lefthanddev.com'), null, 'staff linked to themselves is fine');
+  assert.equal(profileProblem(config, member, 'bob@lefthanddev.com'), 'staff-mailbox-claim');
+  let calls = 0;
+  await assert.rejects(confirmMailbox(config, { userInfo: async () => client, jmapSession: async () => { calls += 1; return mailbox('ada@lefthanddev.com'); } },
+    jwt({ mailbox: 'ada@lefthanddev.com' }), 's'), /membership/);
+  assert.equal(calls, 0, 'refused before the mail server');
+});
+
+test('on refresh the session keeps its mailbox: an unlinked or relinked person signs in again', async () => {
+  const deps = (profile, user) => {
+    const d = { calls: 0, userInfo: async () => profile, jmapSession: async () => { d.calls += 1; return mailbox(user); } };
+    return d;
+  };
+  const linked = jwt({ mailbox: 'hello@theirshop.test' });
+  assert.equal(await confirmSameMailbox(config, deps(client, 'hello@theirshop.test'), linked, 's', 'hello@theirshop.test'), 'hello@theirshop.test');
+  // the admin removed the link: the person's own email is not on the mail domain, refused before any mail server call
+  const removed = deps(client, 'jane@example.org');
+  await assert.rejects(confirmSameMailbox(config, removed, jwt({}), 's', 'hello@theirshop.test'), /membership/);
+  assert.equal(removed.calls, 0);
+  // the admin pointed it at another client mailbox
+  await assert.rejects(confirmSameMailbox(config, deps(client, 'info@othershop.test'), jwt({ mailbox: 'info@othershop.test' }), 's', 'hello@theirshop.test'), /address changed/);
+  // a staff member linked to a client mailbox mid-session
+  await assert.rejects(confirmSameMailbox(config, deps(member, 'hello@theirshop.test'), jwt({ mailbox: 'hello@theirshop.test' }), 's', 'ada@lefthanddev.com'), /address changed/);
+  // nothing changed for staff
+  assert.equal(await confirmSameMailbox(config, deps(member, 'ada@lefthanddev.com'), jwt({}), 's', 'ada@lefthanddev.com'), 'ada@lefthanddev.com');
+});
+
+test('profileAllowed follows the claim too', () => {
+  assert.equal(profileAllowed(config, client), false);
+  assert.equal(profileAllowed(config, client, 'hello@theirshop.test'), true);
+  assert.equal(profileAllowed(config, client, 'ada@lefthanddev.com'), false);
 });

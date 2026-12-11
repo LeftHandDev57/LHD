@@ -7,7 +7,7 @@ import * as oidc from 'openid-client';
 import { createGroupMail } from './groups.mjs';
 import { createGroupAuth } from './groupauth.mjs';
 import {
-  MAX_APP_PASSWORDS, addNonce, cleanCredentialId, denialReason, hostedMailbox, within, cleanDescription, confirmMailbox, decorateUpstream, escapeHtml, loadConfig, securityHeaders,
+  MAX_APP_PASSWORDS, addNonce, cleanCredentialId, denialReason, hostedMailbox, within, cleanDescription, confirmMailbox, confirmSameMailbox, decorateUpstream, escapeHtml, loadConfig, securityHeaders,
   switcherMarkup,
 } from './lib.mjs';
 
@@ -223,8 +223,10 @@ function saveToken(session, tokens) {
 async function refresh(session) {
   const config = await configuration();
   const tokens = await oidc.refreshTokenGrant(config, session.refresh);
-  const email = await mailboxFor(config, tokens.access_token, session.subject);
-  if (email !== session.email) throw new Error('The mailbox address changed.');
+  await confirmSameMailbox(settings, {
+    userInfo: (accessToken, sub) => oidc.fetchUserInfo(config, accessToken, sub),
+    jmapSession,
+  }, tokens.access_token, session.subject, session.email);
   saveToken(session, tokens);
 }
 
@@ -488,6 +490,7 @@ const server = createServer(async (req, res) => {
         return json(res, 401, { error: 'Sign in again.' });
       }
       const body = await readJson(req);
+      try {
       if (body.action === 'list') return json(res, 200, { items: await listAppPasswords(token) });
       if (body.action === 'create') {
         const description = cleanDescription(body.description);
@@ -506,6 +509,11 @@ const server = createServer(async (req, res) => {
         const result = await stalwartCall(token, 'x:AppPassword/set', { destroy: [credential] });
         if (!(result.destroyed ?? []).map(String).includes(credential)) return json(res, 400, { error: 'Unknown app password.' });
         return json(res, 200, { ok: true });
+      }
+      } catch (error) {
+        // The page reads JSON: a refusal from the mail server must not fall through to the plain-text 503.
+        console.warn('App passwords refused', error.code ?? error.name);
+        return json(res, 502, { error: 'The mail server refused this. Try again later, or ask for help.' });
       }
       return json(res, 400, { error: 'Unknown action.' });
     }

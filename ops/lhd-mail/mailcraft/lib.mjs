@@ -118,13 +118,16 @@ export function profileProblem(config, profile, claimed = null) {
   if (profile?.email_verified !== true) return 'email-not-verified';
   if (claimed !== null) {
     if (typeof claimed !== 'string' || !PLAIN_MAILBOX.test(claimed) || claimed.length > 254) return 'bad-mailbox-claim';
+    // A link is for a client's own domain. A staff address may only be linked to that same person, so a mistyped
+    // attribute can never hand someone a staff mailbox.
+    if (claimed.endsWith('@' + config.domain) && claimed !== profile.email) return 'staff-mailbox-claim';
   } else if (typeof profile.email !== 'string' || !address.test(profile.email)) return 'address-not-on-mail-domain';
   if (!Array.isArray(profile.groups) || !profile.groups.includes(config.group)) return 'not-in-mail-group';
   return null;
 }
 
-export function profileAllowed(config, profile) {
-  return profileProblem(config, profile) === null;
+export function profileAllowed(config, profile, claimed = null) {
+  return profileProblem(config, profile, claimed) === null;
 }
 
 export function sendingAllowed(config, email) {
@@ -132,6 +135,8 @@ export function sendingAllowed(config, email) {
 }
 
 // Returns the mailbox address this session reads: the admin-set `mailbox` claim, or else the person's email.
+// `token` must be one this server received from the identity provider's token endpoint (sign-in or refresh), never one
+// a browser sent: its payload is read without a signature check (see mailboxClaim).
 export async function confirmMailbox(config, deps, token, subject) {
   const profile = await deps.userInfo(token, subject);
   const claimed = mailboxClaim(token);
@@ -151,6 +156,14 @@ export async function confirmMailbox(config, deps, token, subject) {
   if (mailboxProblem) {
     throw Object.assign(new Error('A provisioned mailbox with approved capabilities is required.'), { reason: mailboxProblem });
   }
+  return address;
+}
+
+// On each token refresh: the session keeps the mailbox it signed in to. If an admin removed or changed the link, the
+// gate or this comparison fails and the caller ends the session (the person signs in again).
+export async function confirmSameMailbox(config, deps, token, subject, expected) {
+  const address = await confirmMailbox(config, deps, token, subject);
+  if (address !== expected) throw Object.assign(new Error('The mailbox address changed.'), { reason: 'mailbox-changed' });
   return address;
 }
 
