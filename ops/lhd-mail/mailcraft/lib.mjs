@@ -57,6 +57,12 @@ export function loadConfig(env) {
   if (missing.length) throw new Error('Missing settings: ' + missing.join(', '));
   const development = env.MAIL_DEVELOPMENT === '1';
   if (!/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(env.MAIL_DOMAIN)) throw new Error('MAIL_DOMAIN must be a domain name.');
+  // Every domain the mail server hosts for us (not clients'). A mailbox link may never point at one of these unless it
+  // is the person's own address: on the mail server a link to an alias opens the alias owner's mailbox.
+  const ownDomains = new Set([env.MAIL_DOMAIN, ...(env.MAIL_OWN_DOMAINS ?? '').split(',').map(value => value.trim().toLowerCase()).filter(Boolean)]);
+  for (const domain of ownDomains) {
+    if (!/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(domain)) throw new Error('MAIL_OWN_DOMAINS must list domain names, separated by commas.');
+  }
   if (!/^[A-Za-z0-9_.-]{2,64}$/.test(env.MAIL_CLIENT_ID)) throw new Error('MAIL_CLIENT_ID is not valid.');
   if (!/^[A-Za-z0-9_.-]{2,64}$/.test(env.MAIL_GROUP)) throw new Error('MAIL_GROUP is not valid.');
   if (env.MAIL_CLIENT_HOST && !/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(env.MAIL_CLIENT_HOST)) throw new Error('MAIL_CLIENT_HOST must be a host name.');
@@ -71,6 +77,7 @@ export function loadConfig(env) {
     clientId: env.MAIL_CLIENT_ID,
     group: env.MAIL_GROUP,
     domain: env.MAIL_DOMAIN,
+    ownDomains,
     title: env.MAIL_TITLE || 'LeftHandDev Mail',
     clientHost: env.MAIL_CLIENT_HOST || new URL(env.MAIL_JMAP_SESSION).hostname,
     switcher: switcherSettings(env),
@@ -118,9 +125,9 @@ export function profileProblem(config, profile, claimed = null) {
   if (profile?.email_verified !== true) return 'email-not-verified';
   if (claimed !== null) {
     if (typeof claimed !== 'string' || !PLAIN_MAILBOX.test(claimed) || claimed.length > 254) return 'bad-mailbox-claim';
-    // A link is for a client's own domain. A staff address may only be linked to that same person, so a mistyped
-    // attribute can never hand someone a staff mailbox.
-    if (claimed.endsWith('@' + config.domain) && claimed !== profile.email) return 'staff-mailbox-claim';
+    // A link is for a client's own domain. An address on one of our own domains may only be linked to that same
+    // person, so a mistyped attribute can never hand someone a staff, app or admin mailbox (or an alias of one).
+    if ((config.ownDomains ?? new Set([config.domain])).has(claimed.slice(claimed.lastIndexOf('@') + 1)) && claimed !== profile.email) return 'own-domain-mailbox-claim';
   } else if (typeof profile.email !== 'string' || !address.test(profile.email)) return 'address-not-on-mail-domain';
   if (!Array.isArray(profile.groups) || !profile.groups.includes(config.group)) return 'not-in-mail-group';
   return null;

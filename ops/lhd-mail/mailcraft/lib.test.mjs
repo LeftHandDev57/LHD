@@ -246,9 +246,9 @@ test('sending approval is keyed on the mailbox address, not the sign-in email', 
 });
 
 test('a link can never hand someone a staff mailbox on the mail domain', async () => {
-  assert.equal(profileProblem(config, client, 'ada@lefthanddev.com'), 'staff-mailbox-claim');
+  assert.equal(profileProblem(config, client, 'ada@lefthanddev.com'), 'own-domain-mailbox-claim');
   assert.equal(profileProblem(config, member, 'ada@lefthanddev.com'), null, 'staff linked to themselves is fine');
-  assert.equal(profileProblem(config, member, 'bob@lefthanddev.com'), 'staff-mailbox-claim');
+  assert.equal(profileProblem(config, member, 'bob@lefthanddev.com'), 'own-domain-mailbox-claim');
   let calls = 0;
   await assert.rejects(confirmMailbox(config, { userInfo: async () => client, jmapSession: async () => { calls += 1; return mailbox('ada@lefthanddev.com'); } },
     jwt({ mailbox: 'ada@lefthanddev.com' }), 's'), /membership/);
@@ -278,4 +278,17 @@ test('profileAllowed follows the claim too', () => {
   assert.equal(profileAllowed(config, client), false);
   assert.equal(profileAllowed(config, client, 'hello@theirshop.test'), true);
   assert.equal(profileAllowed(config, client, 'ada@lefthanddev.com'), false);
+});
+
+test('no link may point at any of our own domains, only at the person\'s own address there', () => {
+  const ours = loadConfig({ ...env, MAIL_OWN_DOMAINS: 'rashio.app, Mail.Example.test,oerbookshelf.app' });
+  for (const bad of ['admin@mail.example.test', 'support@rashio.app', 'ada@lefthanddev.com', 'x@oerbookshelf.app']) {
+    assert.equal(profileProblem(ours, client, bad), 'own-domain-mailbox-claim', bad);
+  }
+  assert.equal(profileProblem(ours, client, 'hello@theirshop.test'), null);
+  assert.equal(profileProblem(ours, client, 'support@rashio.app.theirshop.test'), null, 'a client subdomain is not ours');
+  assert.equal(profileProblem(ours, { ...client, email: 'support@rashio.app' }, 'support@rashio.app'), null, 'own address is fine');
+  // without MAIL_OWN_DOMAINS only the mail domain is protected
+  assert.equal(profileProblem(config, client, 'support@rashio.app'), null);
+  assert.throws(() => loadConfig({ ...env, MAIL_OWN_DOMAINS: 'rashio.app, not a domain' }), /MAIL_OWN_DOMAINS/);
 });
