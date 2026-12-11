@@ -69,6 +69,7 @@ All settings are environment variables. The client id, the group and the JMAP se
 | `MAIL_JMAP_SESSION` | JMAP session URL of the main mail server |
 | `MAIL_FRAME_ANCESTORS` | Space-separated origins allowed to frame the pages. When empty, framing is denied. |
 | `MAIL_SENDING_ACCOUNTS` | `*` lets every mailbox send. Otherwise, a comma-separated list of the addresses that may send. |
+| `MAIL_OWN_DOMAINS` | Comma-separated: every other domain the mail server hosts for us (not clients'). A client mailbox link (the admin-set `mailbox` claim) may never point at an address on these or on `MAIL_DOMAIN`, unless it is the person's own address. |
 | `MAIL_SWITCHER_SRC`, `MAIL_SWITCHER_INTEGRITY` | Optional shared app switcher: a frozen `switcher/v1.X.Y.js` release and its sha384. The floating `v1.js` is refused, because any script on these pages could ask for the mail token. |
 
 ## Mail server settings that go with it
