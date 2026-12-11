@@ -57,6 +57,12 @@ export function loadConfig(env) {
   if (missing.length) throw new Error('Missing settings: ' + missing.join(', '));
   const development = env.MAIL_DEVELOPMENT === '1';
   if (!/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(env.MAIL_DOMAIN)) throw new Error('MAIL_DOMAIN must be a domain name.');
+  // Every domain the mail server hosts for us (not clients'). A mailbox link may never point at one of these unless it
+  // is the person's own address: on the mail server a link to an alias opens the alias owner's mailbox.
+  const ownDomains = new Set([env.MAIL_DOMAIN, ...(env.MAIL_OWN_DOMAINS ?? '').split(',').map(value => value.trim().toLowerCase()).filter(Boolean)]);
+  for (const domain of ownDomains) {
+    if (!/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(domain)) throw new Error('MAIL_OWN_DOMAINS must list domain names, separated by commas.');
+  }
   if (!/^[A-Za-z0-9_.-]{2,64}$/.test(env.MAIL_CLIENT_ID)) throw new Error('MAIL_CLIENT_ID is not valid.');
   if (!/^[A-Za-z0-9_.-]{2,64}$/.test(env.MAIL_GROUP)) throw new Error('MAIL_GROUP is not valid.');
   if (env.MAIL_CLIENT_HOST && !/^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(env.MAIL_CLIENT_HOST)) throw new Error('MAIL_CLIENT_HOST must be a host name.');
@@ -71,6 +77,7 @@ export function loadConfig(env) {
     clientId: env.MAIL_CLIENT_ID,
     group: env.MAIL_GROUP,
     domain: env.MAIL_DOMAIN,
+    ownDomains,
     title: env.MAIL_TITLE || 'LeftHandDev Mail',
     clientHost: env.MAIL_CLIENT_HOST || new URL(env.MAIL_JMAP_SESSION).hostname,
     switcher: switcherSettings(env),
@@ -85,43 +92,86 @@ function escapeRegExp(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+const PLAIN_MAILBOX = /^[a-z0-9]+(?:[.-][a-z0-9]+)*@[a-z0-9]+(?:-[a-z0-9]+)*(?:\.[a-z0-9]+(?:-[a-z0-9]+)*)+$/;
+
+// A client mailbox on the client's own domain is linked to the person's existing LeftHandDev account by an
+// admin-only identity-provider attribute, `mailbox`, which the provider puts at the root of the access token.
+// The mail server picks the account the same way: the `mailbox` claim when it holds an address (contains "@"),
+// otherwise the email claim. Returns the claim when the server would use it, else null (no claim, not a string,
+// or no "@": the server falls back to the email, and so does this page).
+// The access token comes straight from the provider's token endpoint and is the token the mail server verifies,
+// so its payload is read here without checking the signature; the mail server's answer is still compared with it.
+export function mailboxClaim(accessToken) {
+  if (typeof accessToken !== 'string') return null;
+  const parts = accessToken.split('.');
+  if (parts.length !== 3) return null;
+  let payload;
+  try {
+    payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8'));
+  } catch {
+    return null;
+  }
+  const claim = payload && typeof payload === 'object' && !Array.isArray(payload) ? payload.mailbox : undefined;
+  return typeof claim === 'string' && claim.includes('@') ? claim : null;
+}
+
 // The gate that must pass BEFORE any JMAP call: Stalwart creates a mailbox just in time for any
 // accepted token whose address is on one of its local domains, and it never checks email_verified.
 // Which part of the profile gate fails, as a fixed word for the log (never the address itself), or null.
-export function profileProblem(config, profile) {
+// `claimed` is mailboxClaim(token): an admin-set client mailbox, which may be on any domain the mail server hosts
+// (the mail server refuses others); without one, the person's own email must be on the mail domain, as before.
+export function profileProblem(config, profile, claimed = null) {
   const address = new RegExp('^[a-z0-9]+(?:[.-][a-z0-9]+)*@' + escapeRegExp(config.domain) + '$');
   if (profile?.email_verified !== true) return 'email-not-verified';
-  if (typeof profile.email !== 'string' || !address.test(profile.email)) return 'address-not-on-mail-domain';
+  if (claimed !== null) {
+    if (typeof claimed !== 'string' || !PLAIN_MAILBOX.test(claimed) || claimed.length > 254) return 'bad-mailbox-claim';
+    // A link is for a client's own domain. An address on one of our own domains may only be linked to that same
+    // person, so a mistyped attribute can never hand someone a staff, app or admin mailbox (or an alias of one).
+    if ((config.ownDomains ?? new Set([config.domain])).has(claimed.slice(claimed.lastIndexOf('@') + 1)) && claimed !== profile.email) return 'own-domain-mailbox-claim';
+  } else if (typeof profile.email !== 'string' || !address.test(profile.email)) return 'address-not-on-mail-domain';
   if (!Array.isArray(profile.groups) || !profile.groups.includes(config.group)) return 'not-in-mail-group';
   return null;
 }
 
-export function profileAllowed(config, profile) {
-  return profileProblem(config, profile) === null;
+export function profileAllowed(config, profile, claimed = null) {
+  return profileProblem(config, profile, claimed) === null;
 }
 
 export function sendingAllowed(config, email) {
   return config.sendingAll || config.sendingAccounts.has(email);
 }
 
+// Returns the mailbox address this session reads: the admin-set `mailbox` claim, or else the person's email.
+// `token` must be one this server received from the identity provider's token endpoint (sign-in or refresh), never one
+// a browser sent: its payload is read without a signature check (see mailboxClaim).
 export async function confirmMailbox(config, deps, token, subject) {
   const profile = await deps.userInfo(token, subject);
-  const problem = profileProblem(config, profile);
+  const claimed = mailboxClaim(token);
+  const problem = profileProblem(config, profile, claimed);
   if (problem) {
     throw Object.assign(new Error('Mail membership is required.'), { reason: problem });
   }
+  const address = claimed ?? profile.email;
   const mailbox = await deps.jmapSession(token);
   const mailId = mailbox?.primaryAccounts?.['urn:ietf:params:jmap:mail'];
   const account = mailbox?.accounts?.[mailId];
-  const mailboxProblem = mailbox?.username !== profile.email ? 'mailbox-address-mismatch'
+  const mailboxProblem = mailbox?.username !== address ? 'mailbox-address-mismatch'
     : !account?.isPersonal ? 'mailbox-not-personal'
     : account.isReadOnly ? 'mailbox-read-only'
-    : account.accountCapabilities?.['urn:ietf:params:jmap:submission'] && !sendingAllowed(config, profile.email) ? 'sending-not-approved'
+    : account.accountCapabilities?.['urn:ietf:params:jmap:submission'] && !sendingAllowed(config, address) ? 'sending-not-approved'
     : null;
   if (mailboxProblem) {
     throw Object.assign(new Error('A provisioned mailbox with approved capabilities is required.'), { reason: mailboxProblem });
   }
-  return profile.email;
+  return address;
+}
+
+// On each token refresh: the session keeps the mailbox it signed in to. If an admin removed or changed the link, the
+// gate or this comparison fails and the caller ends the session (the person signs in again).
+export async function confirmSameMailbox(config, deps, token, subject, expected) {
+  const address = await confirmMailbox(config, deps, token, subject);
+  if (address !== expected) throw Object.assign(new Error('The mailbox address changed.'), { reason: 'mailbox-changed' });
+  return address;
 }
 
 export function frameAncestors(config) {
