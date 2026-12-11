@@ -35,7 +35,7 @@ test('only verified members with an address on the mail domain pass the profile 
   assert.equal(profileAllowed(config, member), true);
   assert.equal(profileAllowed(config, { ...member, email_verified: false }), false);
   assert.equal(profileAllowed(config, { ...member, email_verified: 'true' }), false);
-  assert.equal(profileAllowed(config, { ...member, email: 'svc@rashio.app' }), false);
+  assert.equal(profileAllowed(config, { ...member, email: 'svc@app-one.example' }), false);
   assert.equal(profileAllowed(config, { ...member, email: 'ada@lefthanddev.com.evil.test' }), false);
   assert.equal(profileAllowed(config, { ...member, email: 'ada@lefthanddevXcom' }), false);
   assert.equal(profileAllowed(config, { ...member, email: 'Ada@lefthanddev.com' }), false);
@@ -48,7 +48,7 @@ test('only verified members with an address on the mail domain pass the profile 
 
 test('a refused profile never reaches the mail server (Stalwart would create the mailbox)', async () => {
   for (const profile of [
-    { ...member, email: 'svc@rashio.app' },
+    { ...member, email: 'svc@app-one.example' },
     { ...member, email_verified: false },
     { ...member, groups: ['mail-users-pilot'] },
   ]) {
@@ -164,7 +164,7 @@ test('every script gets the page nonce exactly once (a duplicate nonce makes the
 test('a refused sign-in names the failing check, never the address or free text', async () => {
   assert.equal(profileProblem(config, member), null);
   assert.equal(profileProblem(config, { ...member, email_verified: false }), 'email-not-verified');
-  assert.equal(profileProblem(config, { ...member, email: 'svc@rashio.app' }), 'address-not-on-mail-domain');
+  assert.equal(profileProblem(config, { ...member, email: 'svc@app-one.example' }), 'address-not-on-mail-domain');
   assert.equal(profileProblem(config, { ...member, groups: ['mail-users-pilot'] }), 'not-in-mail-group');
   const refused = async (profile, session) => {
     try { await confirmMailbox(config, { userInfo: async () => profile, jmapSession: async () => session }, 't', 's'); }
@@ -281,14 +281,14 @@ test('profileAllowed follows the claim too', () => {
 });
 
 test('no link may point at any of our own domains, only at the person\'s own address there', () => {
-  const ours = loadConfig({ ...env, MAIL_OWN_DOMAINS: 'rashio.app, Mail.Example.test,oerbookshelf.app' });
-  for (const bad of ['admin@mail.example.test', 'support@rashio.app', 'ada@lefthanddev.com', 'x@oerbookshelf.app']) {
+  const ours = loadConfig({ ...env, MAIL_OWN_DOMAINS: 'app-one.example, Mail.Example.test,app-two.example' });
+  for (const bad of ['admin@mail.example.test', 'support@app-one.example', 'ada@lefthanddev.com', 'x@app-two.example']) {
     assert.equal(profileProblem(ours, client, bad), 'own-domain-mailbox-claim', bad);
   }
   assert.equal(profileProblem(ours, client, 'hello@theirshop.test'), null);
-  assert.equal(profileProblem(ours, client, 'support@rashio.app.theirshop.test'), null, 'a client subdomain is not ours');
-  assert.equal(profileProblem(ours, { ...client, email: 'support@rashio.app' }, 'support@rashio.app'), null, 'own address is fine');
+  assert.equal(profileProblem(ours, client, 'support@app-one.example.theirshop.test'), null, 'a client subdomain is not ours');
+  assert.equal(profileProblem(ours, { ...client, email: 'support@app-one.example' }, 'support@app-one.example'), null, 'own address is fine');
   // without MAIL_OWN_DOMAINS only the mail domain is protected
-  assert.equal(profileProblem(config, client, 'support@rashio.app'), null);
-  assert.throws(() => loadConfig({ ...env, MAIL_OWN_DOMAINS: 'rashio.app, not a domain' }), /MAIL_OWN_DOMAINS/);
+  assert.equal(profileProblem(config, client, 'support@app-one.example'), null);
+  assert.throws(() => loadConfig({ ...env, MAIL_OWN_DOMAINS: 'app-one.example, not a domain' }), /MAIL_OWN_DOMAINS/);
 });
