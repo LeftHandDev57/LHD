@@ -16,6 +16,8 @@
 //
 // When an app moves to LeftHandDev sign-in, change its signIn and run `node signup/apps-sync.mjs`.
 
+import { APP_PAGES } from './app-pages.js';
+
 export const APPS_VERSION = 1;
 
 export const APPS = Object.freeze([
@@ -166,4 +168,5 @@ export const STATUS_TEXT = Object.freeze({
 });
 
 // The data as published at lefthanddev.com/apps.json.
-export const appsDocument = () => ({ version: APPS_VERSION, apps: APPS });
+// Each app also carries `for` (who it is for), the same text the home and app pages print, from app-pages.js.
+export const appsDocument = () => ({ version: APPS_VERSION, apps: APPS.map(app => ({ ...app, for: APP_PAGES[app.id].for })) });

@@ -1,5 +1,5 @@
 // Longer, plain-text descriptions for the per-app pages (/apps/<id>) and the About page.
-// Kept apart from apps.js so apps.json (shared with the app switcher) keeps its shape.
+// Kept apart from apps.js; apps.json carries only `for` from here (appsDocument), the paragraphs stay page-only.
 // Every fact here comes from the app's own code or its own public pages; nothing is a guess.
 // Plain text only: renderers escape it. `for` says who the app is for; `paragraphs` describe it.
 

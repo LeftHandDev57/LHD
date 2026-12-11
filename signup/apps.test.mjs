@@ -193,3 +193,16 @@ test('the sitemap lists only real pages, robots.txt points to it, and the 404 pa
   assert.match(read('404.html'), /<meta name="robots" content="noindex">/);
   for (const file of SITEMAP_FILES) assert.doesNotMatch(read(file), /<meta name="robots" content="noindex">/, `${file} is indexable`);
 });
+
+test('apps.json gives each app the "For:" text its home card prints', () => {
+  const home = read('index.html');
+  const doc = appsDocument();
+  assert.equal(doc.apps.length, APPS.length);
+  for (const app of doc.apps) {
+    assert.equal(typeof app.for, 'string', app.id);
+    assert.ok(app.for.length > 0, app.id);
+    assert.ok(home.includes(`<span class="for">For: ${app.for}</span>`), app.id);
+  }
+  // The frozen source list itself keeps its shape; only the published document gains `for`.
+  assert.ok(APPS.every(app => !('for' in app)));
+});
