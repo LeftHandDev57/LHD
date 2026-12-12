@@ -145,16 +145,18 @@
 
           <h2 id="students">Students and children</h2>
           <p>Students 13 and older can have their own LeftHandDev account. A student signs up at <a href="/signup">lefthanddev.com/signup</a> with an email address they can open, chooses a password, and confirms they are 13 or older. Then they join their teacher&#8217;s class inside a classroom app with the class code their teacher gives them.</p>
-          <p class="owner review">Student sign-up mode, the password chosen on the sign-up screens and the 14-day expiry below are part of the Phase 16 build. Publish only once they are live.</p>
+          <p class="owner review">Student sign-up mode, the password chosen on the sign-up screens, the 14-day expiry and the teacher reset code below are built and deployed but switched off. Publish this page when the student switch is turned on, and remove this box then.</p>
           <h3>What a student account holds</h3>
           <ul>
-            <li>The email address the student signed up with, and a recovery email if they gave one.</li>
+            <li>The email address the student signed up with. It is the sign-in address, and it is where confirmation, password-reset and new-sign-in messages go. Use a personal address: many school email systems do not accept messages from outside the school, so a school address may never receive them.</li>
             <li>The password, stored only as a one-way hash, and any passkeys they add.</li>
             <li>That they accepted the LeftHandDev terms, including &#8220;I&#8217;m 13 or older&#8221;, with the date. The sign-in service also records the network address and rough location at that moment.</li>
             <li>Sign-in sessions, like any account.</li>
+            <li>A record of each password reset a teacher starts for the student: the teacher&#8217;s account id, the student&#8217;s account id and the time. It never contains the reset code, an email address or a password. It is kept for up to 400 days, then deleted.</li>
           </ul>
+          <p>LeftHandDev may email the student&#8217;s address when they sign in from a new place, when they confirm the address, or when they reset a password. These are service messages, never marketing. Cloudflare, which hosts this site, sends them for us.</p>
           <p>A LeftHandDev account holds no school, class, grade, birth date, phone number or photo. Which class a student is in, and the name their teacher sees, are kept only by the app the class belongs to; that app&#8217;s section says what it keeps.</p>
-          <p>Until the student confirms their email address, they can use the class tool they joined but cannot sign in to other LeftHandDev apps. An account whose email is never confirmed is deleted after about 14 days.</p>
+          <p>Until the student confirms their email address, they can use the class tool they joined but cannot sign in to other LeftHandDev apps. An account whose email is never confirmed is deleted after about 14 days, and the class record and name that the classroom app kept for it are deleted by day 17.</p>
           <h3>Who sees a student&#8217;s information</h3>
           <ul>
             <li><strong>Their teacher</strong> sees the name the student typed when joining the class, and when they joined. Teachers never see a student&#8217;s email address or password.</li>
@@ -166,10 +168,16 @@
           <h3>How long, and how to remove it</h3>
           <ul>
             <li>A teacher can remove a student from a class at any time. That deletes the class membership and the name the app kept.</li>
+            <li>A teacher can help a student who has forgotten their password. The teacher presses a button and gets a one-time code that works once and for one hour. The teacher gives the code to the student, who types it on a LeftHandDev page and chooses a new password. Starting a reset signs the student out everywhere. The teacher never sees the student&#8217;s email address or the new password, and the code is never sent by email.</li>
             <li>A student, a parent or guardian, or the school can ask through the <a href="/contact">contact form</a> to see, correct or delete a student&#8217;s information. We answer within 30 days.</li>
             <li>Class information is kept until the end of the school year plus 60 days unless the teacher keeps the class going, then deleted.</li>
           </ul>
           <p class="owner review">Retention: &#8220;end of the school year plus 60 days&#8221; is a starting suggestion, not a decision. Counsel or the district sets the real period, including how a parent&#8217;s request is verified.</p>
+          <p class="owner review">A teacher-held reset code is a short-lived credential for a minor&#8217;s account. Is that acceptable to the district, and should a parent or the school be told when one is used? (Each reset is recorded; nobody is notified, because the address on the account may be wrong or someone else&#8217;s.)</p>
+          <p class="owner review">The 400-day record of password resets is a starting suggestion. Is it the right period?</p>
+          <p class="owner review">Deleting a student&#8217;s account is still &#8220;ask through the contact form&#8221;; there is no delete button for students yet. Also confirm the 14-day and 17-day periods for an account that is never confirmed.</p>
+          <h3>If the pages do not open at school</h3>
+          <p>Some school networks block lefthanddev.com. A student can sign up, sign in and use a reset code from home or a phone.</p>
           <h3>Children under 13</h3>
           <p>Children under 13 cannot have a LeftHandDev account. They use our classroom apps only through their school or teacher, with a class code, and the app&#8217;s own page says what it keeps. If we learn an account belongs to a child under 13, we delete it and its data.</p>
           <h3>Schools</h3>

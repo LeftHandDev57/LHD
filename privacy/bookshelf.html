@@ -74,10 +74,13 @@
           <p>Like every bookSHelf account, a student&#8217;s account also receives their email address from LeftHandDev so they can sign in. The teacher never sees it.</p>
           <ul>
             <li><strong>The teacher of the class</strong> sees each student&#8217;s name and when they joined, and can remove a student. Removing deletes the class membership and the stored name.</li>
+            <li><strong>A forgotten password</strong>: the teacher of the class can make a one-time reset code for a student in it. We do not show the teacher the student&#8217;s email address, and a code never goes by email. Making a code signs the student out of bookSHelf at once.</li>
+            <li><strong>A tutor sign-in</strong> lasts 12 hours. Readers who are not signed in can ask 10 tutor questions a day.</li>
+            <li><strong>An account that is never confirmed</strong> is deleted by LeftHandDev after about 14 days, and bookSHelf deletes its class record, typed name and tutor sign-ins by day 17.</li>
             <li><strong>The AI tutor</strong>: a student in a class can ask 20 questions a day. Each question goes to Cloudflare Workers AI, or to ollama.com if that is unavailable, without the student&#8217;s name or email. The conversation itself stays in the student&#8217;s browser.</li>
             <li>Nobody else sees a student&#8217;s class or name. Students pay nothing.</li>
           </ul>
-          <p class="owner review">This whole section describes the Phase 16 build (the class code and name on the tutor page, the teacher&#8217;s roster and Remove, the 20-a-day cap for signed-in students). Publish only once it is live.</p>
+          <p class="owner review">This whole section describes the Phase 16 build (the class code and name on the tutor page, the teacher&#8217;s roster and Remove, the 20-a-day cap for signed-in students). Built and deployed, but switched off; publish when the student switch is turned on, and remove this box then. The teacher reset code is in the same state.</p>
           <p class="owner review">Before real students use the tutor: confirm whether question text is logged anywhere on the server (not yet checked in the code), and counsel&#8217;s yes on named students using an AI tutor and on naming Cloudflare and ollama.com as the AI providers.</p>
           <p class="owner review">Full first and last name is the owner&#8217;s choice; first name and last initial is the smaller alternative if counsel or the district prefers it.</p>
 
