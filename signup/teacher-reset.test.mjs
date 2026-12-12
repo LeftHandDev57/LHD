@@ -103,7 +103,11 @@ function environment(t, overrides = {}) {
     if ((match = /^\/users\/([A-Za-z0-9]+)$/.exec(path))) {
       const user = byId(match[1]);
       if (!user) return new Response(null, { status: 404 });
-      if (method === 'GET') return Response.json(user);
+      if (method === 'GET') {
+        state.userGets = (state.userGets ?? 0) + 1;
+        if (state.disableAtGet && state.userGets === state.disableAtGet) user.enabled = false; // an administrator switches it off at exactly this moment
+        return Response.json(user);
+      }
       if (method === 'PUT') {
         const body = JSON.parse(request.body);
         state.events.push('put-user');
@@ -726,4 +730,84 @@ test('old rows are pruned: resets after 400 days, counters after 30', async t =>
   assert.deepEqual(resets(app).map(row => row.code_hash).includes('old'), false);
   assert.deepEqual(resets(app).map(row => row.code_hash).includes('recent'), true, 'the audit trail is kept for a year or more');
   assert.deepEqual(app.db.prepare('SELECT day FROM teacher_reset_misses').all().map(row => row.day), [day - 1]);
+});
+
+// ---- follow-up findings N1 and N2 -------------------------------------------------------------------------
+
+test('an administrator who switches the account off while a password is being chosen is not overridden (N1)', async t => {
+  const app = environment(t);
+  const user = await student(app);
+  const code = await issue(app, user);
+  app.state.userGets = 0;
+  app.state.disableAtGet = 2; // the 1st read is the eligibility check, the 2nd is the read before we switch the account off
+  const response = await app.resetPage({ action: 'teacher-password', code, password: NEW_PASSWORD, confirm: NEW_PASSWORD });
+  assert.equal(response.status, 503);
+  assert.equal(app.state.resetCalls, 0, 'no password was saved');
+  assert.equal(app.state.users.get(user.id).enabled, false, 'it stays off, as the administrator left it');
+  assert.equal(app.state.users.get(user.id).password, PASSWORD);
+  assert.equal(resets(app)[0].used_at, null);
+  assert.equal(resets(app)[0].repair_at, null);
+});
+
+test('an interrupted repair is finished when a teacher asks for a new code, so a student is never locked out for good (N2)', async t => {
+  const app = environment(t);
+  const user = await student(app);
+  const code = await issue(app, user);
+  app.state.passwords = 0;
+  app.state.failAfterReset = true;
+  assert.equal((await app.resetPage({ action: 'teacher-password', code, password: NEW_PASSWORD, confirm: NEW_PASSWORD })).status, 503);
+  app.state.failAfterReset = false;
+  assert.equal(app.state.users.get(user.id).enabled, false);
+  app.db.prepare('UPDATE teacher_resets SET expires_at = ?').run(Date.now() - 1000); // the code has expired and the student is stuck
+  const warnings = [];
+  t.mock.method(console, 'warn', (...args) => warnings.push(args.join(' ')));
+  const response = await start(app, user);
+  assert.equal(response.status, 200, 'a new code can be made');
+  assert.equal(app.state.users.get(user.id).enabled, true, 'the account is back on');
+  assert.equal(app.state.users.get(user.id).email_verified, false, 'and still unproven');
+  assert.equal(app.db.prepare('SELECT count(*) AS n FROM teacher_resets WHERE repair_at IS NOT NULL').get().n, 0);
+  assert.ok(warnings.some(line => /finished an interrupted repair/.test(line)), 'logged');
+});
+
+test('an interrupted repair is not finished for an account that has a role now, or when the mark is a day old', async t => {
+  let app = environment(t);
+  let user = await student(app);
+  let code = await issue(app, user);
+  app.state.passwords = 0;
+  app.state.failAfterReset = true;
+  await app.resetPage({ action: 'teacher-password', code, password: NEW_PASSWORD, confirm: NEW_PASSWORD });
+  app.state.failAfterReset = false;
+  app.state.users.get(user.id).roles = ['rauthy_admin'];
+  assert.equal((await start(app, user)).status, 404);
+  assert.equal(app.state.users.get(user.id).enabled, false, 'not switched on for an account that now has a role');
+
+  app = environment(t);
+  user = await student(app);
+  code = await issue(app, user);
+  app.state.passwords = 0;
+  app.state.failAfterReset = true;
+  await app.resetPage({ action: 'teacher-password', code, password: NEW_PASSWORD, confirm: NEW_PASSWORD });
+  app.state.failAfterReset = false;
+  app.db.prepare('UPDATE teacher_resets SET repair_at = ?').run(Date.now() - 25 * 3600 * 1000);
+  const warnings = [];
+  t.mock.method(console, 'warn', (...args) => warnings.push(args.join(' ')));
+  assert.equal((await start(app, user)).status, 404, 'an administrator may have switched it off on purpose since');
+  assert.equal(app.state.users.get(user.id).enabled, false);
+  assert.ok(warnings.some(line => /too old/.test(line)));
+});
+
+test('a code finishes its own repair only within 5 minutes of the account being switched off', async t => {
+  const app = environment(t);
+  const user = await student(app);
+  const code = await issue(app, user);
+  app.state.passwords = 0;
+  app.state.failAfterReset = true;
+  await app.resetPage({ action: 'teacher-password', code, password: NEW_PASSWORD, confirm: NEW_PASSWORD });
+  app.state.failAfterReset = false;
+  app.db.prepare('UPDATE teacher_resets SET repair_at = ?').run(Date.now() - 6 * 60 * 1000);
+  assert.equal((await app.resetPage({ action: 'code', code })).status, 400);
+  assert.equal(app.state.users.get(user.id).enabled, false, 'six minutes on, only a new code (which repairs first) can bring it back');
+  app.db.prepare('UPDATE teacher_resets SET repair_at = ?').run(Date.now() - 60 * 1000);
+  assert.equal((await app.resetPage({ action: 'code', code })).status, 303);
+  assert.equal(app.state.users.get(user.id).enabled, true);
 });

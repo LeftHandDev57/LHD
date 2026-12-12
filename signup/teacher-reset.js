@@ -25,6 +25,8 @@ const SIGNATURE_WINDOW = 60 * 1000;
 const PER_STUDENT_PER_DAY = 3;
 const PER_TEACHER_PER_HOUR = 30;
 const MISSES_ALERT = 1000; // wrong codes in a day across everyone: logged once, never a block (a block would let one visitor lock out everyone)
+const REPAIR_WINDOW = 5 * 60 * 1000; // a code may finish a repair of its own only this long after the account was switched off
+const REPAIR_CLEANUP = 24 * 3600 * 1000; // a new code finishes an interrupted repair that is at most this old (older ones are only logged)
 const RETENTION = 400 * 24 * 3600 * 1000; // the audit trail (teacher, student, time) is kept this long
 const startPath = '/signup/teacher-reset/start';
 const challengePath = '/signup/teacher-reset/challenge';
@@ -120,6 +122,7 @@ async function start(request, env) {
       typeof teacher !== 'string' || !/^[\w.@:-]{1,80}$/.test(teacher) ||
       typeof pow !== 'string' || pow.length > 512 || !/^1:\d{2}:/.test(pow)) return json({ error: 'invalid' }, 400);
 
+  await finishPendingRepairs(env, student).catch(error => console.error('Teacher reset repair failed', error?.message ?? error?.name));
   const signup = await eligibleStudent(env, student);
   if (!signup) return json({ error: 'not eligible' }, 404);
 
@@ -210,6 +213,23 @@ async function repair(env, row) {
   await env.SIGNUPS.prepare('UPDATE teacher_resets SET repair_at = NULL WHERE id = ?').bind(row.id).run();
 }
 
+// An attempt that was cut off after switching the account off leaves repair_at set. Without this, the student would stay locked out for good
+// once the code expired, because a disabled account cannot be given a new code. Runs when a teacher asks for a new code: it switches the
+// account back on (only if it still passes the same fence), clears the mark and logs it. A mark older than REPAIR_CLEANUP is logged only,
+// since an administrator may have switched the account off on purpose since then.
+async function finishPendingRepairs(env, rauthyId) {
+  const stuck = await env.SIGNUPS.prepare('SELECT r.id, r.repair_at, s.confirmed_at, s.recovery_email FROM teacher_resets r JOIN signups s ON s.rauthy_id = r.rauthy_id AND s.student = 1 WHERE r.rauthy_id = ? AND r.repair_at IS NOT NULL').bind(rauthyId).all();
+  for (const row of stuck.results) {
+    if (Date.now() - row.repair_at > REPAIR_CLEANUP) {
+      console.warn('Teacher reset: an interrupted repair is too old to finish by itself', row.id);
+      continue;
+    }
+    if (!await eligibleStudent(env, rauthyId, true)) continue;
+    await repair(env, { id: row.id, rauthy_id: rauthyId, confirmed_at: row.confirmed_at, recovery_email: row.recovery_email });
+    console.warn('Teacher reset: finished an interrupted repair', row.id);
+  }
+}
+
 async function endSessions(env, rauthyId) {
   try {
     await rauthy(env, '/sessions/' + encodeURIComponent(rauthyId), 'DELETE');
@@ -237,7 +257,7 @@ async function resetPost(request, env) {
   try {
     // Checked again at every step: the account may have been disabled, given a role or a group, or had its address changed since the
     // code was made. Disabled is only accepted while an earlier attempt of ours is waiting to be repaired.
-    if (!await eligibleStudent(env, row.rauthy_id, row.repair_at != null)) return wrongCode();
+    if (!await eligibleStudent(env, row.rauthy_id, row.repair_at != null && Date.now() - row.repair_at < REPAIR_WINDOW)) return wrongCode();
     if (row.repair_at) {
       await repair(env, row);
       if (row.used_at) return new Response(null, { status: 303, headers: { Location: back.url, 'Cache-Control': 'no-store' } });
@@ -255,7 +275,7 @@ async function resetPost(request, env) {
     const proven = row.confirmed_at != null;
     const settings = { expectEmail: row.recovery_email, clearExpiry: false };
     if (!proven) {
-      await withRetries(() => rewriteUser(env, row.rauthy_id, { ...settings, verified: false, enabled: false }));
+      await withRetries(() => rewriteUser(env, row.rauthy_id, { ...settings, verified: false, enabled: false, requireEnabled: true }));
       await env.SIGNUPS.prepare('UPDATE teacher_resets SET repair_at = ? WHERE id = ? AND used_at IS NULL').bind(Date.now(), row.id).run();
     }
     const result = await resetRequest(env, '/users/' + encodeURIComponent(row.rauthy_id) + '/reset', 'PUT',

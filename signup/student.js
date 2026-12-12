@@ -105,12 +105,13 @@ async function createStudentAccount(env, address, expiresAtSeconds) {
 
 // PUT /users/{id} wants the whole user (names, enabled, roles...). Read it, change only email_verified and the
 // expiry, and write it back. Names an account does not have are filled with neutral placeholders.
-export async function rewriteUser(env, userId, { verified, clearExpiry, expectEmail, enabled }) {
+export async function rewriteUser(env, userId, { verified, clearExpiry, expectEmail, enabled, requireEnabled }) {
   const found = await rauthy(env, '/users/' + encodeURIComponent(userId), 'GET');
   if (found.status === 404) throw new MismatchedAccount();
   if (!found.ok) throw new Error('Rauthy lookup failed: ' + found.status);
   const user = await found.json();
   if (user.id !== userId || (expectEmail && user.email !== expectEmail)) throw new MismatchedAccount();
+  if (requireEnabled && user.enabled !== true) throw new MismatchedAccount(); // someone switched it off since we looked: leave it off
   if (user.email_verified === verified && (enabled === undefined || user.enabled === enabled) && (!clearExpiry || !user.user_expires)) return;
   const body = {
     email: user.email,
