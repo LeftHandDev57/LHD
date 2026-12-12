@@ -21,7 +21,7 @@ USER_ID = r"[A-Za-z0-9]{8,64}"
 RECEIPT_PATH = re.compile(rf"/activation/({SIGNUP_ID})(?:/({USER_ID}))?")
 RESERVATION_SECONDS = 300
 RECEIPT_SECONDS = 24 * 60 * 60
-RESET_RECEIPT_SECONDS = 60 * 60
+RESET_RECEIPT_SECONDS = 70 * 60  # a teacher code lasts 60 minutes and Rauthy keeps its reset link 70 (magic_link_pwd_reset)
 KINDS = {"signup", "reset"}
 
 

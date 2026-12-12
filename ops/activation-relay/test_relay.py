@@ -145,7 +145,7 @@ class ResetReceipts(unittest.TestCase):
         self.assertIsNone(other.store.get(SIGNUP, USER))
         self.assertEqual(other.deliver(mail("new_user")), "250 Activation received", "the sign-up still gets its own mail")
 
-    def test_a_reset_token_is_kept_for_one_hour_not_a_day(self):
+    def test_a_reset_token_is_kept_for_70_minutes_not_a_day(self):
         h = Harness(self)
         h.store.reserve(RESET, "kid@example.com", "reset")
         h.deliver(mail("password_reset"))
@@ -154,7 +154,7 @@ class ResetReceipts(unittest.TestCase):
         with h.store.connect() as db:
             reset = db.execute("SELECT expires FROM receipts WHERE signup=?", (RESET,)).fetchone()[0]
             signup = db.execute("SELECT expires FROM receipts WHERE signup=?", (SIGNUP,)).fetchone()[0]
-        self.assertAlmostEqual(reset, __import__("time").time() + 3600, delta=10)
+        self.assertAlmostEqual(reset, __import__("time").time() + 4200, delta=10)
         self.assertAlmostEqual(signup, __import__("time").time() + 86400, delta=10)
 
     def test_a_database_from_the_first_version_is_upgraded_in_place(self):

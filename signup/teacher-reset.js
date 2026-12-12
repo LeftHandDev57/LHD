@@ -7,20 +7,20 @@
 // nothing is mailed to anyone and a wrong address no longer matters. The student types the code on /signup/reset and chooses a
 // password; the reset token, its cookie and csrf value never leave this server.
 //
-// The code is a bearer password for 25 minutes, so: only its hash is stored, there are per-visitor and per-day limits on wrong
+// The code is a bearer password for one hour, so: only its hash is stored, there are per-visitor and per-day limits on wrong
 // codes, a newer code replaces an older one, and every request is recorded (teacher, student, time) in teacher_resets.
 import { activationToken, releaseActivation, reserveActivation } from './activation-relay.js';
 import { continuation } from './destination.js';
 import { rauthy } from './provision.js';
 import { hex, readForm } from './request.js';
-import { firstPartyPage, passwordPage, resetContext, resetRequest, rewriteUser, studentEnabled, withRetries } from './student.js';
+import { MismatchedAccount, firstPartyPage, passwordPage, resetContext, resetRequest, rewriteUser, studentEnabled, withRetries } from './student.js';
 import { page } from './views.js';
 
 const CODE_ALPHABET = 'ABCDEFGHJKMNPQRTWXY3469'; // no 0/O/1/I/L/2/5/S/U/V/Z lookalikes (the same set bookSHelf uses)
 const CODE_LENGTH = 10;
-// Rauthy's own reset link (the token the relay keeps for this code) lives 30 minutes unless magic_link_pwd_reset is raised, so a code must
-// not outlive it. Raise Rauthy's setting first if a longer code is ever wanted.
-const LIFETIME = 25 * 60 * 1000;
+// Rauthy's own reset link (the token the relay keeps for this code) must outlive the code, so Rauthy's magic_link_pwd_reset is set to 70 minutes
+// (its default is 30) and the relay keeps a reset token for 70 minutes. Never raise this above 60 without raising both first.
+const LIFETIME = 60 * 60 * 1000;
 const SIGNATURE_WINDOW = 60 * 1000;
 const PER_STUDENT_PER_DAY = 3;
 const PER_TEACHER_PER_HOUR = 30;
@@ -178,14 +178,14 @@ async function start(request, env) {
 // ---- the student's page -----------------------------------------------------------------------------------
 
 const wrongCode = (status = 400) => page('That code did not work',
-  `<p>That code did not work. Check it and try again, or ask your teacher for a new one. A code works once and only for 25 minutes.</p>
+  `<p>That code did not work. Check it and try again, or ask your teacher for a new one. A code works once and only for one hour.</p>
 <p><a href="${resetPath}">Enter a code</a></p>`, status);
 
 const unavailable = (status = 503) => page('Reset is not ready',
   '<p>The reset is not ready yet. Wait a moment and try again, or ask your teacher for a new code.</p>', status);
 
 const codePage = () => page('Reset your password', `
-<p>Enter the code your teacher gave you. It works once and only for 25 minutes.</p>
+<p>Enter the code your teacher gave you. It works once and only for one hour.</p>
 <form method="post" action="${resetPath}">
 <input type="hidden" name="action" value="code">
 <label for="code">Reset code</label>
@@ -275,8 +275,23 @@ async function resetPost(request, env) {
     const proven = row.confirmed_at != null;
     const settings = { expectEmail: row.recovery_email, clearExpiry: false };
     if (!proven) {
-      await withRetries(() => rewriteUser(env, row.rauthy_id, { ...settings, verified: false, enabled: false, requireEnabled: true }));
+      // The mark goes in BEFORE the account is switched off: if the write reaches Rauthy but we then see an error, the account is off and
+      // the mark is already there, so a later code (or finishPendingRepairs) switches it back on instead of leaving it locked.
       await env.SIGNUPS.prepare('UPDATE teacher_resets SET repair_at = ? WHERE id = ? AND used_at IS NULL').bind(Date.now(), row.id).run();
+      // Only the FIRST attempt insists the account is still enabled (an administrator may have switched it off since the check). A retry
+      // may be looking at the account we have just switched off ourselves, so it accepts it.
+      let first = true;
+      try {
+        await withRetries(() => {
+          const strict = first;
+          first = false;
+          return rewriteUser(env, row.rauthy_id, { ...settings, verified: false, enabled: false, requireEnabled: strict });
+        });
+      } catch (error) {
+        // Refused because someone else switched it off: that is not ours to repair, so drop the mark.
+        if (error instanceof MismatchedAccount) await env.SIGNUPS.prepare('UPDATE teacher_resets SET repair_at = NULL WHERE id = ?').bind(row.id).run().catch(() => {});
+        throw error;
+      }
     }
     const result = await resetRequest(env, '/users/' + encodeURIComponent(row.rauthy_id) + '/reset', 'PUT',
       { magic_link_id: context.token, password }, { Cookie: context.cookie, 'x-pwd-csrf-token': context.csrf });

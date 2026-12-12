@@ -121,6 +121,7 @@ function environment(t, overrides = {}) {
         if (user_expires) next.user_expires = user_expires;
         state.users.set(user.id, next);
         state.lastPut = body;
+        if (state.errorAfterWriteOnce) { state.errorAfterWriteOnce = false; return new Response(null, { status: 503 }); } // the write landed, the answer did not
         return Response.json(next);
       }
     }
@@ -322,7 +323,7 @@ test('a teacher request reserves the address first, asks Rauthy, mails nobody, a
   assert.equal(response.headers.get('Cache-Control'), 'no-store');
   const body = await response.json();
   assert.deepEqual(Object.keys(body).sort(), ['code', 'expires_at']);
-  assert.ok(Math.abs(body.expires_at - (Date.now() + 25 * 60 * 1000)) < 5000, '25 minutes: never longer than Rauthy keeps its own reset link');
+  assert.ok(Math.abs(body.expires_at - (Date.now() + 60 * 60 * 1000)) < 5000, 'one hour');
   assert.deepEqual(types(app), ['reserve', 'request-reset', 'reset-swallowed'],
     'the address is reserved BEFORE Rauthy is asked, and the mail is swallowed');
   assert.equal(app.state.kinds.get(resets(app)[0].id), 'reset', 'reserved as a reset, so only a reset mail can fill it');
@@ -810,4 +811,59 @@ test('a code finishes its own repair only within 5 minutes of the account being 
   app.db.prepare('UPDATE teacher_resets SET repair_at = ?').run(Date.now() - 60 * 1000);
   assert.equal((await app.resetPage({ action: 'code', code })).status, 303);
   assert.equal(app.state.users.get(user.id).enabled, true);
+});
+
+// ---- N5: the write lands but we see an error --------------------------------------------------------------
+
+test('the mark is written BEFORE the account is switched off, and a write that lands but errors is retried to success (N5)', async t => {
+  const app = environment(t);
+  const user = await student(app);
+  const code = await issue(app, user);
+  app.state.errorAfterWriteOnce = true; // the first "switch off" reaches Rauthy but the Worker sees a 503
+  const done = await app.resetPage({ action: 'teacher-password', code, password: NEW_PASSWORD, confirm: NEW_PASSWORD });
+  assert.equal(done.status, 303, 'the retry sees the account already switched off by us and carries on');
+  const after = app.state.users.get(user.id);
+  assert.deepEqual([after.enabled, after.email_verified, after.password], [true, false, NEW_PASSWORD]);
+  assert.equal(resets(app)[0].repair_at, null);
+});
+
+test('if every attempt errors after the write landed, the account is off but marked, so the next code switches it back on (N5)', async t => {
+  const app = environment(t);
+  const user = await student(app);
+  const code = await issue(app, user);
+  const original = app.state.users.get(user.id);
+  // The first "switch off" lands, and from then on Rauthy answers every account read with a 503 (an outage).
+  let landed = false, outage = true;
+  const real = globalThis.fetch;
+  t.mock.method(globalThis, 'fetch', async (url, init = {}) => {
+    const method = init.method ?? 'GET';
+    const account = /\/auth\/v1\/users\/[A-Za-z0-9]+$/.test(String(url));
+    if (outage && landed && account) return new Response(null, { status: 503 });
+    const response = await real(url, init);
+    if (method === 'PUT' && account && !landed) { landed = true; return new Response(null, { status: 503 }); }
+    return response;
+  });
+  const failed = await app.resetPage({ action: 'teacher-password', code, password: NEW_PASSWORD, confirm: NEW_PASSWORD });
+  assert.equal(failed.status, 503);
+  assert.equal(app.state.users.get(user.id).enabled, false, 'the account did get switched off');
+  assert.equal(app.state.resetCalls, 0, 'and no password was saved');
+  assert.ok(resets(app)[0].repair_at, 'but the mark is there');
+  outage = false; // Rauthy is back
+  const response = await start(app, user); // a teacher asks again
+  assert.equal(response.status, 200);
+  assert.equal(app.state.users.get(user.id).enabled, true, 'the student is not locked out');
+  assert.equal(app.state.users.get(user.id).email_verified, original.email_verified);
+});
+
+test('a refusal because an administrator switched the account off drops the mark, so nothing re-enables it later (N5)', async t => {
+  const app = environment(t);
+  const user = await student(app);
+  const code = await issue(app, user);
+  app.state.userGets = 0;
+  app.state.disableAtGet = 2;
+  assert.equal((await app.resetPage({ action: 'teacher-password', code, password: NEW_PASSWORD, confirm: NEW_PASSWORD })).status, 503);
+  assert.equal(resets(app)[0].repair_at, null, 'the mark was dropped');
+  const response = await start(app, user);
+  assert.equal(response.status, 404, 'a teacher cannot bring back an account an administrator switched off');
+  assert.equal(app.state.users.get(user.id).enabled, false);
 });
