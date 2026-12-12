@@ -68,6 +68,26 @@ class ReceiptStore:
             )
             return "stored"
 
+    def save_reset(self, address, user, token):
+        """Keep a PASSWORD RESET token, but only for an address reserved by a teacher reset that has not received one yet.
+
+        A reset mail for any other address (an ordinary "Forgot password", or an address whose reservation already holds a
+        token) is not ours: the caller forwards it untouched. This never raises "conflict", so a real person's reset mail is
+        never refused.
+        """
+        now = int(time.time())
+        with self.connect() as db:
+            db.execute("DELETE FROM receipts WHERE expires <= ?", (now,))
+            cursor = db.execute(
+                "UPDATE receipts SET rauthy_user=?, token=?, expires=? WHERE address=? AND token IS NULL",
+                (user, token, now + RECEIPT_SECONDS, address),
+            )
+            return "stored" if cursor.rowcount == 1 else "unreserved"
+
+    def delete(self, signup):
+        with self.connect() as db:
+            db.execute("DELETE FROM receipts WHERE signup=?", (signup,))
+
     def get(self, signup, user):
         with self.connect() as db:
             db.execute("DELETE FROM receipts WHERE expires <= ?", (int(time.time()),))
@@ -83,7 +103,7 @@ class SignupMailRelay:
         self.sender = sender
         self.upstream = upstream
         self.activation_link = re.compile(
-            rf"{re.escape(issuer.rstrip('/'))}/users/({USER_ID})/reset/([A-Za-z0-9]{{64}})\?type=new_user(?=\s|$)"
+            rf"{re.escape(issuer.rstrip('/'))}/users/({USER_ID})/reset/([A-Za-z0-9]{{64}})\?type=(new_user|password_reset)(?=\s|$)"
         )
 
     def activation(self, message):
@@ -92,7 +112,7 @@ class SignupMailRelay:
         if plain is None:
             return None
         matches = set(self.activation_link.findall(plain.get_content()))
-        return next(iter(matches)) if len(matches) == 1 else None
+        return next(iter(matches)) if len(matches) == 1 else None  # (user, token, kind)
 
     async def handle_DATA(self, server, session, envelope):
         try:
@@ -100,11 +120,15 @@ class SignupMailRelay:
                 activation = self.activation(envelope.original_content)
                 if activation:
                     recipient = envelope.rcpt_tos[0].lower()
-                    result = self.store.save(recipient, *activation)
-                    if result == "stored":
-                        return "250 Activation received"
-                    if result == "conflict":
-                        return "451 Conflicting activation receipt"
+                    user, token, kind = activation
+                    if kind == "new_user":
+                        result = self.store.save(recipient, user, token)
+                        if result == "stored":
+                            return "250 Activation received"
+                        if result == "conflict":
+                            return "451 Conflicting activation receipt"
+                    elif self.store.save_reset(recipient, user, token) == "stored":
+                        return "250 Reset received"
             await asyncio.to_thread(
                 self.forward, envelope.mail_from, envelope.rcpt_tos, envelope.original_content,
             )
@@ -166,6 +190,18 @@ def api_handler(store, key):
                 self.reply(204 if store.reserve(path[1], address.lower()) else 409)
             except (ValueError, OSError):
                 self.reply(400)
+            except sqlite3.Error:
+                self.reply(503)
+
+        def do_DELETE(self):
+            path = self.receipt_path()
+            if not path:
+                return
+            try:
+                if path[2]:
+                    return self.reply(404)
+                store.delete(path[1])
+                self.reply(204)
             except sqlite3.Error:
                 self.reply(503)
 
