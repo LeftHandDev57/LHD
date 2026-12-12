@@ -6,6 +6,7 @@ import { destination } from './destination.js';
 import { hex, readForm, sha256 } from './request.js';
 import { handleSetup } from './setup.js';
 import { handleStudentConfirm, handleStudentSetup, startStudentSignup, studentRequested } from './student.js';
+import { handleTeacherReset } from './teacher-reset.js';
 import { AddressUnavailable, assertRauthyAddressAvailable, createRauthyAccount, ensureAlias } from './provision.js';
 import { escapeHtml, page, rashioSignupAlternative, signupPage, style, verificationPage, verifyScript } from './views.js';
 
@@ -288,6 +289,8 @@ export default {
     if (recovery) return recovery;
     const confirmation = await handleStudentConfirm(request, env, new URL(request.url));
     if (confirmation) return confirmation;
+    const teacherReset = await handleTeacherReset(request, env, new URL(request.url));
+    if (teacherReset) return teacherReset;
     if (request.method === 'GET') {
       if (Object.hasOwn(accountPaths, pathname) && (origin === env.SITE_ORIGIN || origin === env.SETUP_ORIGIN)) {
         if (brandedLoginEnabled(env)) return new Response(null, { status: 302, headers: { Location: brandedAccountUrl(env), 'Cache-Control': 'no-store' } });

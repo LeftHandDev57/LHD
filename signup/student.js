@@ -32,7 +32,7 @@ export function studentRequested(env, fields, kind) {
     fields.get('source') === 'bookshelf' && fields.get('return') === '/tutor';
 }
 
-class MismatchedAccount extends Error {}
+export class MismatchedAccount extends Error {}
 
 const unavailableAccount = status => page('We couldn’t create the account',
   '<p>We couldn’t create the account. If you already have a LeftHandDev account, sign in or use <a href="/signup/forgot">Forgot password?</a>. Otherwise try again in a moment.</p>',
@@ -46,7 +46,7 @@ const setupBusy = () => firstPartyPage('Account setup is temporarily unavailable
 
 const setupDone = () => firstPartyPage('Account setup complete', '<p>Sign in to your LeftHandDev account.</p>');
 
-function firstPartyPage(title, body, status = 200, returnOrigin = null) {
+export function firstPartyPage(title, body, status = 200, returnOrigin = null) {
   const response = page(title, body, status);
   response.headers.set('Content-Security-Policy',
     `default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; font-src 'self'; form-action 'self'${returnOrigin ? ' ' + returnOrigin : ''}; base-uri 'none'; frame-ancestors 'none'`);
@@ -105,12 +105,13 @@ async function createStudentAccount(env, address, expiresAtSeconds) {
 
 // PUT /users/{id} wants the whole user (names, enabled, roles...). Read it, change only email_verified and the
 // expiry, and write it back. Names an account does not have are filled with neutral placeholders.
-async function rewriteUser(env, userId, { verified, clearExpiry, expectEmail, enabled }) {
+export async function rewriteUser(env, userId, { verified, clearExpiry, expectEmail, enabled, requireEnabled, onWrite }) {
   const found = await rauthy(env, '/users/' + encodeURIComponent(userId), 'GET');
   if (found.status === 404) throw new MismatchedAccount();
   if (!found.ok) throw new Error('Rauthy lookup failed: ' + found.status);
   const user = await found.json();
   if (user.id !== userId || (expectEmail && user.email !== expectEmail)) throw new MismatchedAccount();
+  if (requireEnabled && user.enabled !== true) throw new MismatchedAccount(); // someone switched it off since we looked: leave it off
   if (user.email_verified === verified && (enabled === undefined || user.enabled === enabled) && (!clearExpiry || !user.user_expires)) return;
   const body = {
     email: user.email,
@@ -124,13 +125,14 @@ async function rewriteUser(env, userId, { verified, clearExpiry, expectEmail, en
   if (Array.isArray(user.groups)) body.groups = user.groups;
   if (user.user_values && typeof user.user_values === 'object') body.user_values = user.user_values;
   if (!clearExpiry && user.user_expires) body.user_expires = user.user_expires;
+  onWrite?.(); // a caller that retries needs to know the moment a write may have reached Rauthy
   const written = await rauthy(env, '/users/' + encodeURIComponent(userId), 'PUT', body);
   if (!written.ok) throw new Error('Rauthy account update failed: ' + written.status);
   const saved = await written.json().catch(() => null);
   if (saved && (saved.email_verified !== verified || (enabled !== undefined && saved.enabled !== enabled))) throw new Error('Rauthy did not keep the update');
 }
 
-async function withRetries(work, attempts = 3, pause = 150) {
+export async function withRetries(work, attempts = 3, pause = 150) {
   let failure;
   for (let attempt = 0; attempt < attempts; attempt++) {
     if (attempt) await new Promise(resolve => setTimeout(resolve, pause));
@@ -146,12 +148,12 @@ async function withRetries(work, attempts = 3, pause = 150) {
 
 // ---- set-password page -----------------------------------------------------------------------------------
 
-function passwordPage(code, policy, returnOrigin, message = '') {
+export function passwordPage(code, policy, returnOrigin, message = '', action = 'student-password', path = setupPath) {
   const minimum = Number.isInteger(policy?.length_min) ? policy.length_min : null;
   return firstPartyPage('Set up your LeftHandDev account', `
 ${message ? `<p role="alert">${escapeHtml(message)}</p>` : ''}
-<form method="post" action="${setupPath}" id="credentials">
-${hidden('action', 'student-password')}${hidden('code', code)}
+<form method="post" action="${path}" id="credentials">
+${hidden('action', action)}${hidden('code', code)}
 <label for="password">New password</label>
 ${minimum ? `<small>Use at least ${minimum} characters.</small>` : ''}
 <input id="password" name="password" type="password" autocomplete="new-password" maxlength="256" required>
@@ -162,7 +164,7 @@ ${minimum ? `<small>Use at least ${minimum} characters.</small>` : ''}
 }
 
 // The reset calls are Rauthy's public ones (a one-time token plus its cookie and csrf value), not the admin key.
-function resetRequest(env, path, method, body, headers = {}) {
+export function resetRequest(env, path, method, body, headers = {}) {
   return fetch(env.RAUTHY_URL + path, {
     method, redirect: 'manual', signal: AbortSignal.timeout(8000),
     headers: { Accept: 'application/json', ...(body ? { 'Content-Type': 'application/json' } : {}), ...headers },
@@ -170,7 +172,7 @@ function resetRequest(env, path, method, body, headers = {}) {
   });
 }
 
-async function resetContext(env, signup) {
+export async function resetContext(env, signup) {
   const token = await activationToken(env, signup);
   if (!token) return null;
   const response = await resetRequest(env, '/users/' + encodeURIComponent(signup.rauthy_id) + '/reset/' + token, 'GET');

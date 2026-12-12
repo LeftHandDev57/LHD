@@ -7,9 +7,19 @@ async function relay(env, path, method, body) {
   });
 }
 
-export async function reserveActivation(env, signup, address) {
-  const result = await relay(env, '/activation/' + signup.id, 'PUT', { address });
+export async function reserveActivation(env, signup, address, kind = 'signup') {
+  const result = await relay(env, '/activation/' + signup.id, 'PUT', kind === 'signup' ? { address } : { address, kind });
   if (result.status !== 204) throw new Error('Activation reservation failed');
+}
+
+// Frees an address held by a finished or abandoned reservation (a sign-up receipt lives 24 hours, and the relay keeps one
+// row per address). Best effort: a failure only means the next reservation may be refused and the teacher asks again.
+export async function releaseActivation(env, id) {
+  try {
+    await relay(env, '/activation/' + id, 'DELETE');
+  } catch {
+    // ignored on purpose
+  }
 }
 
 export async function activationToken(env, signup) {
