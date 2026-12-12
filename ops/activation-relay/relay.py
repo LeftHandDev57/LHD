@@ -21,66 +21,97 @@ USER_ID = r"[A-Za-z0-9]{8,64}"
 RECEIPT_PATH = re.compile(rf"/activation/({SIGNUP_ID})(?:/({USER_ID}))?")
 RESERVATION_SECONDS = 300
 RECEIPT_SECONDS = 24 * 60 * 60
+RESET_RECEIPT_SECONDS = 60 * 60
+KINDS = {"signup", "reset"}
 
 
 class ReceiptStore:
+    """One row per reservation. A row is PENDING until a mail fills it in (token IS NULL), and there is at most one pending row per
+    address (a partial unique index), so a sign-up receipt that still holds a token never blocks a later reset reservation, and a
+    reset code that is still good is never destroyed to make room for a new one.
+
+    kind 'signup' rows keep Rauthy's new-user setup token for 24 hours. kind 'reset' rows (a teacher-started password reset) keep a
+    password-reset token for one hour, and are only ever filled by a password-reset mail, never by a setup mail.
+    """
+
     def __init__(self, filename):
         self.filename = filename
         with self.connect() as db:
+            db.isolation_level = None  # explicit transaction below
+            db.execute("BEGIN IMMEDIATE")
+            columns = [row[1] for row in db.execute("PRAGMA table_info(receipts)")]
+            if columns and "kind" not in columns:
+                # The first version had UNIQUE(address) and no kind. Rebuild it, keeping every row as a 'signup' receipt.
+                db.execute("ALTER TABLE receipts RENAME TO receipts_old")
             db.execute("""CREATE TABLE IF NOT EXISTS receipts (
                 signup TEXT PRIMARY KEY,
-                address TEXT NOT NULL UNIQUE,
+                address TEXT NOT NULL,
                 expires INTEGER NOT NULL,
                 rauthy_user TEXT,
-                token TEXT
+                token TEXT,
+                kind TEXT NOT NULL DEFAULT 'signup' CHECK (kind IN ('signup', 'reset'))
             )""")
+            if columns and "kind" not in columns:
+                db.execute("""INSERT INTO receipts(signup,address,expires,rauthy_user,token,kind)
+                              SELECT signup,address,expires,rauthy_user,token,'signup' FROM receipts_old""")
+                db.execute("DROP TABLE receipts_old")
+            db.execute("CREATE UNIQUE INDEX IF NOT EXISTS receipts_pending ON receipts(address) WHERE token IS NULL")
+            db.execute("CREATE INDEX IF NOT EXISTS receipts_address ON receipts(address)")
+            db.execute("COMMIT")
 
     def connect(self):
         return sqlite3.connect(self.filename, timeout=3)
 
-    def reserve(self, signup, address):
+    def reserve(self, signup, address, kind="signup"):
         now = int(time.time())
         with self.connect() as db:
             db.execute("DELETE FROM receipts WHERE expires <= ?", (now,))
-            cursor = db.execute(
-                """INSERT OR IGNORE INTO receipts(signup,address,expires) VALUES (?,?,?)
-                   ON CONFLICT(signup) DO UPDATE SET expires=excluded.expires
-                   WHERE address=excluded.address AND token IS NULL""",
-                (signup, address, now + RESERVATION_SECONDS),
-            )
+            try:
+                cursor = db.execute(
+                    """INSERT INTO receipts(signup,address,expires,kind) VALUES (?,?,?,?)
+                       ON CONFLICT(signup) DO UPDATE SET expires=excluded.expires
+                       WHERE address=excluded.address AND token IS NULL AND kind=excluded.kind""",
+                    (signup, address, now + RESERVATION_SECONDS, kind),
+                )
+            except sqlite3.IntegrityError:
+                return False  # another pending reservation already holds this address
             if cursor.rowcount == 1:
                 return True
-            row = db.execute("SELECT address FROM receipts WHERE signup=?", (signup,)).fetchone()
-            return row == (address,)
+            row = db.execute("SELECT address, kind FROM receipts WHERE signup=?", (signup,)).fetchone()
+            return row == (address, kind)
 
     def save(self, address, user, token):
+        """A sign-up (new user) setup token. Only 'signup' receipts are ever filled by it."""
         now = int(time.time())
         with self.connect() as db:
             db.execute("DELETE FROM receipts WHERE expires <= ?", (now,))
-            row = db.execute("SELECT rauthy_user, token FROM receipts WHERE address=?", (address,)).fetchone()
-            if row is None:
+            pending = db.execute(
+                "SELECT signup FROM receipts WHERE address=? AND kind='signup' AND token IS NULL", (address,),
+            ).fetchone()
+            if pending:
+                db.execute(
+                    "UPDATE receipts SET rauthy_user=?, token=?, expires=? WHERE signup=?",
+                    (user, token, now + RECEIPT_SECONDS, pending[0]),
+                )
+                return "stored"
+            rows = db.execute("SELECT rauthy_user, token FROM receipts WHERE address=? AND kind='signup'", (address,)).fetchall()
+            if not rows:
                 return "unreserved"
-            if row[1] is not None:
-                return "stored" if row == (user, token) else "conflict"
-            db.execute(
-                "UPDATE receipts SET rauthy_user=?, token=?, expires=? WHERE address=?",
-                (user, token, now + RECEIPT_SECONDS, address),
-            )
-            return "stored"
+            return "stored" if (user, token) in rows else "conflict"
 
     def save_reset(self, address, user, token):
-        """Keep a PASSWORD RESET token, but only for an address reserved by a teacher reset that has not received one yet.
+        """Keep a PASSWORD RESET token, but only for an address with a pending teacher-reset reservation.
 
-        A reset mail for any other address (an ordinary "Forgot password", or an address whose reservation already holds a
-        token) is not ours: the caller forwards it untouched. This never raises "conflict", so a real person's reset mail is
-        never refused.
+        A reset mail for any other address (an ordinary "Forgot password", a sign-up reservation, or an address whose reset
+        reservation already holds a token) is not ours: the caller forwards it untouched. This never raises "conflict", so a real
+        person's reset mail is never refused.
         """
         now = int(time.time())
         with self.connect() as db:
             db.execute("DELETE FROM receipts WHERE expires <= ?", (now,))
             cursor = db.execute(
-                "UPDATE receipts SET rauthy_user=?, token=?, expires=? WHERE address=? AND token IS NULL",
-                (user, token, now + RECEIPT_SECONDS, address),
+                "UPDATE receipts SET rauthy_user=?, token=?, expires=? WHERE address=? AND kind='reset' AND token IS NULL",
+                (user, token, now + RESET_RECEIPT_SECONDS, address),
             )
             return "stored" if cursor.rowcount == 1 else "unreserved"
 
@@ -185,9 +216,10 @@ def api_handler(store, key):
                     return self.reply(400)
                 body = json.loads(self.rfile.read(count))
                 address = body.get("address") if isinstance(body, dict) else None
-                if not isinstance(address, str) or len(address) > 254 or not ADDRESS.fullmatch(address):
+                kind = body.get("kind", "signup") if isinstance(body, dict) else None
+                if not isinstance(address, str) or len(address) > 254 or not ADDRESS.fullmatch(address) or kind not in KINDS:
                     return self.reply(400)
-                self.reply(204 if store.reserve(path[1], address.lower()) else 409)
+                self.reply(204 if store.reserve(path[1], address.lower(), kind) else 409)
             except (ValueError, OSError):
                 self.reply(400)
             except sqlite3.Error:

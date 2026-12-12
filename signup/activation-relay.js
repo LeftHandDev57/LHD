@@ -7,8 +7,8 @@ async function relay(env, path, method, body) {
   });
 }
 
-export async function reserveActivation(env, signup, address) {
-  const result = await relay(env, '/activation/' + signup.id, 'PUT', { address });
+export async function reserveActivation(env, signup, address, kind = 'signup') {
+  const result = await relay(env, '/activation/' + signup.id, 'PUT', kind === 'signup' ? { address } : { address, kind });
   if (result.status !== 204) throw new Error('Activation reservation failed');
 }
 

@@ -26,7 +26,7 @@ function environment(t, overrides = {}) {
   t.after(() => db.close());
   const mail = [];
   const state = {
-    users: new Map(), resets: new Map(), reservations: new Map(), receipts: new Map(), events: [], rauthyMail: [],
+    users: new Map(), resets: new Map(), reservations: new Map(), kinds: new Map(), receipts: new Map(), events: [], rauthyMail: [],
     created: [], resetRequests: [], sessionsEnded: [], jmap: 0, relayDown: false, createFails: false, failUserPut: false, resetCalls: 0, serial: 0,
   };
   const cookies = new Map();
@@ -39,10 +39,12 @@ function environment(t, overrides = {}) {
       assert.equal(request.headers.Authorization, 'Bearer test-relay');
       const [signup, user] = url.slice('https://relay.example/activation/'.length).split('/');
       if (method === 'PUT') {
-        const address = JSON.parse(request.body).address;
-        if ([...state.reservations].some(([id, held]) => id !== signup && held === address)) return new Response(null, { status: 409 });
+        const { address, kind = 'signup' } = JSON.parse(request.body);
+        const pending = id => ![...state.receipts.keys()].some(key => key.startsWith(id + '/'));
+        if ([...state.reservations].some(([id, held]) => id !== signup && held === address && pending(id))) return new Response(null, { status: 409 });
         state.events.push('reserve');
         state.reservations.set(signup, address);
+        state.kinds.set(signup, kind);
         return new Response(null, { status: 204 });
       }
       if (method === 'DELETE') {
@@ -68,7 +70,7 @@ function environment(t, overrides = {}) {
         const token = ('rst' + (++state.serial)).padEnd(64, 'x');
         state.resets.set(found.id, token);
         // The relay swallows the mail only for an address with a reservation that has not received a token yet.
-        const holder = [...state.reservations].find(([id, held]) => held === body.email && ![...state.receipts.keys()].some(key => key.startsWith(id + '/')))?.[0];
+        const holder = [...state.reservations].find(([id, held]) => held === body.email && state.kinds.get(id) === 'reset' && ![...state.receipts.keys()].some(key => key.startsWith(id + '/')))?.[0];
         if (holder) { state.receipts.set(holder + '/' + found.id, token); state.events.push('reset-swallowed'); } else state.rauthyMail.push('reset:' + body.email);
       }
       return new Response(null, { status: 200 }); // Rauthy mails the link; the answer never says whether the account exists
@@ -316,9 +318,11 @@ test('a teacher request reserves the address first, asks Rauthy, mails nobody, a
   assert.equal(response.headers.get('Cache-Control'), 'no-store');
   const body = await response.json();
   assert.deepEqual(Object.keys(body).sort(), ['code', 'expires_at']);
-  assert.ok(Math.abs(body.expires_at - (Date.now() + 3600 * 1000)) < 5000, 'one hour');
-  assert.deepEqual(types(app), ['release', 'reserve', 'request-reset', 'reset-swallowed'],
-    'the old sign-up receipt is released, the address is reserved BEFORE Rauthy is asked, and the mail is swallowed');
+  assert.ok(Math.abs(body.expires_at - (Date.now() + 25 * 60 * 1000)) < 5000, '25 minutes: never longer than Rauthy keeps its own reset link');
+  assert.deepEqual(types(app), ['reserve', 'request-reset', 'reset-swallowed'],
+    'the address is reserved BEFORE Rauthy is asked, and the mail is swallowed');
+  assert.equal(app.state.kinds.get(resets(app)[0].id), 'reset', 'reserved as a reset, so only a reset mail can fill it');
+  assert.deepEqual(app.state.sessionsEnded, [user.id], 'the Rauthy sessions end the moment the code exists');
   assert.deepEqual(app.state.rauthyMail, [], 'no reset mail left the relay');
   assert.deepEqual(app.mail, []);
   assert.deepEqual(app.state.resetRequests.at(-1), { email: 'kid@example.com', pow: POW });
@@ -326,7 +330,8 @@ test('a teacher request reserves the address first, asks Rauthy, mails nobody, a
   const [row] = resets(app);
   assert.equal(row.rauthy_id, user.id);
   assert.equal(row.teacher, 'teacher-1');
-  assert.equal(row.code_hash, sha('lhd-teacher-reset:' + body.code.replace('-', '')));
+  assert.equal(row.code_hash, createHmac('sha256', KEY).update('lhd-teacher-reset-code:' + body.code.replace('-', '')).digest('hex'), 'an HMAC under the key, not a bare hash');
+  assert.notEqual(row.code_hash, sha('lhd-teacher-reset:' + body.code.replace('-', '')));
   assert.doesNotMatch(JSON.stringify(row), new RegExp(body.code.replace('-', '')), 'only the hash is stored');
   assert.doesNotMatch(JSON.stringify(row), /kid@example/);
   assert.equal(row.used_at, null);
@@ -404,8 +409,10 @@ test('when the relay, the reservation or Rauthy fail, no code is handed out and 
   let response = await start(app, user);
   assert.equal(response.status, 400);
   assert.deepEqual(await response.json(), { error: 'proof' });
-  assert.ok(resets(app)[0].used_at, 'the row is spent');
+  
   assert.equal(types(app).at(-1), 'release');
+  assert.equal(resets(app).length, 0, 'a failed request leaves no row and uses none of the allowance');
+  assert.deepEqual(app.state.sessionsEnded, [], 'nobody is signed out by a failed request');
 
   app = environment(t);
   user = await student(app);
@@ -418,6 +425,7 @@ test('when the relay, the reservation or Rauthy fail, no code is handed out and 
   app = environment(t);
   user = await student(app);
   app.state.reservations.set('99999999-9999-9999-9999-999999999999', 'kid@example.com');
+  app.state.kinds.set('99999999-9999-9999-9999-999999999999', 'reset');
   app.state.events.length = 0;
   assert.equal((await start(app, user)).status, 503);
   assert.ok(!types(app).includes('request-reset'));
@@ -459,17 +467,22 @@ test('the page asks for the code, and every wrong, malformed, expired or used co
   assert.equal((await worker.fetch(new Request(site + '/signup/reset', { method: 'POST', headers: { Origin: 'https://evil.example' }, body: new URLSearchParams({ action: 'code', code }) }), app.env)).status, 403);
 });
 
-test('wrong codes are limited per visitor and per day', async t => {
+test('wrong codes are limited per visitor, and counted per day only to raise an alarm (never to block)', async t => {
   const app = environment(t);
   await student(app);
   app.env.SIGNUP_LIMIT = { limit: async () => ({ success: false }) };
   assert.equal((await app.resetPage({ action: 'code', code: 'AAAAA-AAAAA' })).status, 429);
   assert.equal(app.db.prepare('SELECT count(*) AS n FROM teacher_reset_misses').get().n, 0, 'a limited visitor is not even counted');
   app.env.SIGNUP_LIMIT = { limit: async () => ({ success: true }) };
-  app.db.prepare('INSERT INTO teacher_reset_misses (day, n) VALUES (?, 3000)').run(Math.floor(Date.now() / 86400000));
-  const blocked = await app.resetPage({ action: 'code', code: 'AAAAA-AAAAA' });
-  assert.equal(blocked.status, 429);
-  assert.match(await blocked.text(), /Too many wrong codes today/);
+  const day = Math.floor(Date.now() / 86400000);
+  app.db.prepare('INSERT INTO teacher_reset_misses (day, n) VALUES (?, 999)').run(day);
+  const warnings = [];
+  t.mock.method(console, 'warn', (...args) => warnings.push(args.join(' ')));
+  assert.equal((await app.resetPage({ action: 'code', code: 'AAAAA-AAAAA' })).status, 400, 'the 1000th wrong code is still just a wrong code');
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /1000 wrong codes/);
+  assert.equal((await app.resetPage({ action: 'code', code: 'AAAAA-AAAAA' })).status, 400, 'and so is the 1001st: nobody is locked out');
+  assert.equal(warnings.length, 1, 'the alarm is raised once');
 });
 
 test('the right code opens the password page; the browser never holds Rauthy’s token, csrf, cookie or address', async t => {
@@ -496,6 +509,7 @@ test('choosing a password on an unconfirmed account keeps it unverified and sign
   const code = await issue(app, user);
   const expiry = app.state.users.get(user.id).user_expires;
   app.state.events.length = 0;
+  app.state.sessionsEnded.length = 0;
   const done = await app.resetPage({ action: 'teacher-password', code, password: NEW_PASSWORD, confirm: NEW_PASSWORD });
   assert.equal(done.status, 303);
   assert.equal(done.headers.get('Location'), 'https://oerbookshelf.app/auth/login?return=%2Ftutor');
@@ -619,4 +633,97 @@ test('the real owner using Forgot password while no reset is pending is not capt
   const before = app.state.rauthyMail.length;
   await fetch(issuer + '/auth/v1/users/request_reset', { method: 'POST', body: JSON.stringify({ email: 'kid@example.com', pow: POW }) });
   assert.equal(app.state.rauthyMail.length, before + 1);
+});
+
+// ---- fixes from the independent security review ---------------------------------------------------------
+
+test('the account is re-checked when the code is used: a disabled, promoted, grouped or re-addressed account refuses it', async t => {
+  const changes = [
+    ['disabled', u => { u.enabled = false; }],
+    ['given a role', u => { u.roles = ['rauthy_admin']; }],
+    ['put in a group', u => { u.groups = ['staff']; }],
+    ['address changed', u => { u.email = 'other@example.com'; }],
+  ];
+  for (const [label, change] of changes) {
+    const app = environment(t);
+    const user = await student(app);
+    const code = await issue(app, user);
+    const before = structuredClone(app.state.users.get(user.id));
+    change(app.state.users.get(user.id));
+    const after = structuredClone(app.state.users.get(user.id));
+    app.state.events.length = 0;
+    for (const action of ['code', 'teacher-password']) {
+      const response = await app.resetPage({ action, code, password: NEW_PASSWORD, confirm: NEW_PASSWORD });
+      assert.equal(response.status, 400, label + ' ' + action);
+      assert.match(await response.text(), /That code did not work/);
+    }
+    assert.equal(app.state.resetCalls, 0, label + ': no password was saved');
+    assert.deepEqual(app.state.users.get(user.id), after, label + ': the account was not touched, in particular never switched back on');
+    assert.deepEqual(types(app), [], label + ': no Rauthy write at all');
+    assert.equal(resets(app)[0].used_at, null);
+    assert.notDeepEqual(after, before);
+  }
+});
+
+test('an account switched off by us mid-repair is the only disabled account that can finish', async t => {
+  const app = environment(t);
+  const user = await student(app);
+  const code = await issue(app, user);
+  app.state.passwords = 0;
+  app.state.failAfterReset = true;
+  assert.equal((await app.resetPage({ action: 'teacher-password', code, password: NEW_PASSWORD, confirm: NEW_PASSWORD })).status, 503);
+  assert.equal(app.state.users.get(user.id).enabled, false);
+  app.state.failAfterReset = false;
+  app.state.users.get(user.id).roles = ['rauthy_admin']; // promoted while waiting: even a repair is refused
+  assert.equal((await app.resetPage({ action: 'code', code })).status, 400);
+  assert.equal(app.state.users.get(user.id).enabled, false, 'still off, not re-enabled for an account that now has a role');
+});
+
+test('starting a reset ends the Rauthy sessions at once, and a refused or failed start ends nothing', async t => {
+  const app = environment(t);
+  const user = await student(app);
+  await issue(app, user);
+  assert.deepEqual(app.state.sessionsEnded, [user.id]);
+  const other = environment(t);
+  const kid = await student(other, 'kid3@example.com');
+  assert.equal((await start(other, { id: 'neverexisted1' })).status, 404);
+  other.state.requestResetStatus = 400;
+  assert.equal((await start(other, kid)).status, 400);
+  assert.deepEqual(other.state.sessionsEnded, []);
+});
+
+test('a failed start never destroys a code that is still good, and a new code frees the old one only after it exists', async t => {
+  const app = environment(t);
+  const user = await student(app);
+  const first = await issue(app, user);
+  app.state.requestResetStatus = 400; // a proof Rauthy refuses
+  assert.equal((await start(app, user)).status, 400);
+  app.state.requestResetStatus = undefined;
+  assert.equal((await app.resetPage({ action: 'code', code: first })).status, 200, 'the first code still works');
+  app.state.events.length = 0;
+  const second = await issue(app, user);
+  assert.deepEqual(types(app), ['reserve', 'request-reset', 'reset-swallowed', 'release'], 'the old receipt is released only at the end');
+  assert.equal((await app.resetPage({ action: 'code', code: first })).status, 400);
+  assert.equal((await app.resetPage({ action: 'code', code: second })).status, 200);
+});
+
+test('the limits are enforced by one statement, so requests at the same moment cannot slip past', async t => {
+  const app = environment(t);
+  const user = await student(app);
+  const results = await Promise.all(Array.from({ length: 6 }, () => start(app, user)));
+  assert.deepEqual(results.map(response => response.status).sort(), [200, 200, 200, 429, 429, 429]);
+  assert.equal(resets(app).length, 3);
+});
+
+test('old rows are pruned: resets after 400 days, counters after 30', async t => {
+  const app = environment(t);
+  const user = await student(app);
+  const day = Math.floor(Date.now() / 86400000);
+  app.db.prepare("INSERT INTO teacher_resets (id, code_hash, rauthy_id, teacher, created_at, expires_at, used_at) VALUES ('44444444-4444-4444-4444-444444444444', 'old', 'x', 't', ?, ?, 1)").run(Date.now() - 401 * 86400000, Date.now() - 401 * 86400000);
+  app.db.prepare("INSERT INTO teacher_resets (id, code_hash, rauthy_id, teacher, created_at, expires_at, used_at) VALUES ('55555555-5555-5555-5555-555555555555', 'recent', 'x', 't', ?, ?, 1)").run(Date.now() - 300 * 86400000, Date.now() - 300 * 86400000);
+  app.db.prepare('INSERT INTO teacher_reset_misses (day, n) VALUES (?, 5), (?, 6)').run(day - 31, day - 1);
+  await issue(app, user);
+  assert.deepEqual(resets(app).map(row => row.code_hash).includes('old'), false);
+  assert.deepEqual(resets(app).map(row => row.code_hash).includes('recent'), true, 'the audit trail is kept for a year or more');
+  assert.deepEqual(app.db.prepare('SELECT day FROM teacher_reset_misses').all().map(row => row.day), [day - 1]);
 });

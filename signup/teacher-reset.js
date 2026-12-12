@@ -7,22 +7,25 @@
 // nothing is mailed to anyone and a wrong address no longer matters. The student types the code on /signup/reset and chooses a
 // password; the reset token, its cookie and csrf value never leave this server.
 //
-// The code is a bearer password for one hour, so: only its hash is stored, there are per-visitor and per-day limits on wrong
+// The code is a bearer password for 25 minutes, so: only its hash is stored, there are per-visitor and per-day limits on wrong
 // codes, a newer code replaces an older one, and every request is recorded (teacher, student, time) in teacher_resets.
 import { activationToken, releaseActivation, reserveActivation } from './activation-relay.js';
 import { continuation } from './destination.js';
 import { rauthy } from './provision.js';
-import { readForm, sha256 } from './request.js';
+import { hex, readForm } from './request.js';
 import { firstPartyPage, passwordPage, resetContext, resetRequest, rewriteUser, studentEnabled, withRetries } from './student.js';
 import { page } from './views.js';
 
 const CODE_ALPHABET = 'ABCDEFGHJKMNPQRTWXY3469'; // no 0/O/1/I/L/2/5/S/U/V/Z lookalikes (the same set bookSHelf uses)
 const CODE_LENGTH = 10;
-const LIFETIME = 60 * 60 * 1000;
+// Rauthy's own reset link (the token the relay keeps for this code) lives 30 minutes unless magic_link_pwd_reset is raised, so a code must
+// not outlive it. Raise Rauthy's setting first if a longer code is ever wanted.
+const LIFETIME = 25 * 60 * 1000;
 const SIGNATURE_WINDOW = 60 * 1000;
 const PER_STUDENT_PER_DAY = 3;
 const PER_TEACHER_PER_HOUR = 30;
-const MISSES_PER_DAY = 3000;
+const MISSES_ALERT = 1000; // wrong codes in a day across everyone: logged once, never a block (a block would let one visitor lock out everyone)
+const RETENTION = 400 * 24 * 3600 * 1000; // the audit trail (teacher, student, time) is kept this long
 const startPath = '/signup/teacher-reset/start';
 const challengePath = '/signup/teacher-reset/challenge';
 const resetPath = '/signup/reset';
@@ -55,7 +58,11 @@ export function normaliseCode(raw) {
   return code.length === CODE_LENGTH && [...code].every(character => CODE_ALPHABET.includes(character)) ? code : null;
 }
 
-const codeHash = code => sha256('lhd-teacher-reset:' + code);
+// HMAC under the signing key, not a bare hash: the code is a 45-bit secret, so a copy of this table alone must not be enough to find it.
+async function codeHash(env, code) {
+  const key = await crypto.subtle.importKey('raw', encoder.encode(env.TEACHER_RESET_KEY), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  return hex(new Uint8Array(await crypto.subtle.sign('HMAC', key, encoder.encode('lhd-teacher-reset-code:' + code))));
+}
 
 // ---- signed calls from bookSHelf --------------------------------------------------------------------------
 
@@ -83,7 +90,7 @@ async function challenge(request, env) {
 }
 
 // The fence. Everything here is decided from this Worker's own rows and Rauthy's own record, never from what bookSHelf says.
-async function eligibleStudent(env, rauthyId) {
+async function eligibleStudent(env, rauthyId, allowDisabled = false) {
   const signup = await env.SIGNUPS.prepare(
     'SELECT id, recovery_email FROM signups WHERE rauthy_id = ? AND student = 1 AND completed_at IS NOT NULL',
   ).bind(rauthyId).first();
@@ -91,7 +98,8 @@ async function eligibleStudent(env, rauthyId) {
   const response = await rauthy(env, '/users/' + encodeURIComponent(rauthyId), 'GET');
   if (!response.ok) return null;
   const user = await response.json();
-  if (user.id !== rauthyId || user.email !== signup.recovery_email || user.enabled !== true) return null;
+  if (user.id !== rauthyId || user.email !== signup.recovery_email) return null;
+  if (user.enabled !== true && !allowDisabled) return null; // disabled is only expected while an earlier attempt of ours is being repaired
   if ((Array.isArray(user.roles) && user.roles.length) || (Array.isArray(user.groups) && user.groups.length)) return null;
   return signup;
 }
@@ -116,33 +124,34 @@ async function start(request, env) {
   if (!signup) return json({ error: 'not eligible' }, 404);
 
   const now = Date.now();
-  const [perStudent, perTeacher] = await Promise.all([
-    env.SIGNUPS.prepare('SELECT count(*) AS n FROM teacher_resets WHERE rauthy_id = ? AND created_at > ?').bind(student, now - 24 * 3600 * 1000).first(),
-    env.SIGNUPS.prepare('SELECT count(*) AS n FROM teacher_resets WHERE teacher = ? AND created_at > ?').bind(teacher, now - 3600 * 1000).first(),
-  ]);
-  if (perStudent.n >= PER_STUDENT_PER_DAY || perTeacher.n >= PER_TEACHER_PER_HOUR) return json({ error: 'limit' }, 429);
-
-  // The address is held by the sign-up receipt (24 hours) or an earlier reset; the relay keeps one row per address.
-  const earlier = await env.SIGNUPS.prepare('SELECT id FROM teacher_resets WHERE rauthy_id = ? AND created_at > ?')
-    .bind(student, now - 25 * 3600 * 1000).all();
-  await Promise.all([signup.id, ...earlier.results.map(row => row.id)].map(id => releaseActivation(env, id)));
+  // Housekeeping, best effort: the audit trail is kept for RETENTION, wrong-code counters for 30 days.
+  await env.SIGNUPS.prepare('DELETE FROM teacher_resets WHERE created_at < ?').bind(now - RETENTION).run().catch(() => {});
+  await env.SIGNUPS.prepare('DELETE FROM teacher_reset_misses WHERE day < ?').bind(Math.floor(now / 86400000) - 30).run().catch(() => {});
 
   const id = crypto.randomUUID();
   const code = newCode();
-  try {
-    await reserveActivation(env, { id }, signup.recovery_email); // from now on the relay swallows Rauthy's reset mail for this address
-  } catch {
-    return json({ error: 'unavailable' }, 503);
-  }
-  await env.SIGNUPS.prepare(
-    'INSERT INTO teacher_resets (id, code_hash, rauthy_id, teacher, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)',
-  ).bind(id, await codeHash(code), student, teacher, now, now + LIFETIME).run();
+  // One statement checks both limits and claims the row, so two requests at the same moment cannot both get in under the limit.
+  const claimed = await env.SIGNUPS.prepare(`INSERT INTO teacher_resets (id, code_hash, rauthy_id, teacher, created_at, expires_at)
+    SELECT ?, ?, ?, ?, ?, ?
+    WHERE (SELECT count(*) FROM teacher_resets WHERE rauthy_id = ? AND created_at > ?) < ?
+      AND (SELECT count(*) FROM teacher_resets WHERE teacher = ? AND created_at > ?) < ?`)
+    .bind(id, await codeHash(env, code), student, teacher, now, now + LIFETIME,
+      student, now - 24 * 3600 * 1000, PER_STUDENT_PER_DAY, teacher, now - 3600 * 1000, PER_TEACHER_PER_HOUR).run();
+  if (!claimed.meta.changes) return json({ error: 'limit' }, 429);
 
-  const failed = async status => {
-    await env.SIGNUPS.prepare('UPDATE teacher_resets SET used_at = ? WHERE id = ? AND used_at IS NULL').bind(Date.now(), id).run().catch(() => {});
+  // A request that produced no code leaves nothing behind (and does not count against the limits): the row and the reservation go.
+  const abandon = async status => {
+    await env.SIGNUPS.prepare('DELETE FROM teacher_resets WHERE id = ? AND used_at IS NULL').bind(id).run().catch(() => {});
     await releaseActivation(env, id);
     return json({ error: status >= 500 ? 'unavailable' : 'proof' }, status >= 500 ? 503 : 400);
   };
+  try {
+    // From now on the relay swallows Rauthy's reset mail for this address. A sign-up receipt or an earlier code that already holds a
+    // token does not get in the way, and an earlier code is never touched until this one exists.
+    await reserveActivation(env, { id }, signup.recovery_email, 'reset');
+  } catch {
+    return abandon(503);
+  }
   let upstream;
   try {
     upstream = await fetch(env.RAUTHY_URL + '/users/request_reset', {
@@ -150,47 +159,49 @@ async function start(request, env) {
       headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: signup.recovery_email, pow }),
     });
   } catch {
-    return failed(503);
+    return abandon(503);
   }
-  if (!upstream.ok) return failed(upstream.status);
+  if (!upstream.ok) return abandon(upstream.status);
 
-  // Only the newest code works.
+  // Only the newest code works: spend the older ones and free their relay receipts.
+  const older = await env.SIGNUPS.prepare('SELECT id FROM teacher_resets WHERE rauthy_id = ? AND id != ? AND used_at IS NULL').bind(student, id).all();
   await env.SIGNUPS.prepare('UPDATE teacher_resets SET used_at = ? WHERE rauthy_id = ? AND id != ? AND used_at IS NULL').bind(now, student, id).run();
+  await Promise.all(older.results.map(row => releaseActivation(env, row.id)));
+  // The old password must stop working the moment a code exists, so end the student's Rauthy sessions now (bookSHelf ends its own).
+  await endSessions(env, student);
   return json({ code: formatCode(code), expires_at: now + LIFETIME });
 }
 
 // ---- the student's page -----------------------------------------------------------------------------------
 
 const wrongCode = (status = 400) => page('That code did not work',
-  `<p>That code did not work. Check it and try again, or ask your teacher for a new one. A code works once and only for one hour.</p>
+  `<p>That code did not work. Check it and try again, or ask your teacher for a new one. A code works once and only for 25 minutes.</p>
 <p><a href="${resetPath}">Enter a code</a></p>`, status);
 
 const unavailable = (status = 503) => page('Reset is not ready',
   '<p>The reset is not ready yet. Wait a moment and try again, or ask your teacher for a new code.</p>', status);
 
 const codePage = () => page('Reset your password', `
-<p>Enter the code your teacher gave you. It works once and only for one hour.</p>
+<p>Enter the code your teacher gave you. It works once and only for 25 minutes.</p>
 <form method="post" action="${resetPath}">
 <input type="hidden" name="action" value="code">
 <label for="code">Reset code</label>
 <input id="code" name="code" required minlength="10" maxlength="16" autocomplete="off" autocapitalize="characters" spellcheck="false">
 <button>Continue</button></form>`);
 
+// Counts wrong codes per day across everyone. It only raises an alarm in the log: blocking on it would let one visitor lock everybody out.
 async function noteMiss(env) {
   const day = Math.floor(Date.now() / 86400000);
-  await env.SIGNUPS.prepare('INSERT INTO teacher_reset_misses (day, n) VALUES (?, 1) ON CONFLICT(day) DO UPDATE SET n = n + 1').bind(day).run().catch(() => {});
-}
-
-async function missesToday(env) {
-  const row = await env.SIGNUPS.prepare('SELECT n FROM teacher_reset_misses WHERE day = ?').bind(Math.floor(Date.now() / 86400000)).first().catch(() => null);
-  return row?.n ?? 0;
+  const row = await env.SIGNUPS.prepare('INSERT INTO teacher_reset_misses (day, n) VALUES (?, 1) ON CONFLICT(day) DO UPDATE SET n = n + 1 RETURNING n')
+    .bind(day).first().catch(() => null);
+  if (row?.n === MISSES_ALERT) console.warn('Teacher reset: ' + MISSES_ALERT + ' wrong codes typed today, which looks like guessing');
 }
 
 async function findCode(env, code) {
   return env.SIGNUPS.prepare(`SELECT r.id, r.rauthy_id, r.used_at, r.repair_at, s.recovery_email, s.confirmed_at, s.source, s.return_path
     FROM teacher_resets r JOIN signups s ON s.rauthy_id = r.rauthy_id AND s.student = 1
     WHERE r.code_hash = ? AND r.expires_at >= ? AND (r.used_at IS NULL OR r.repair_at IS NOT NULL)`)
-    .bind(await codeHash(code), Date.now()).first();
+    .bind(await codeHash(env, code), Date.now()).first();
 }
 
 // A previous run saved the password (or was cut short) with the account switched off. Switch it back on, exactly as it was.
@@ -215,9 +226,6 @@ async function resetPost(request, env) {
   if (!(await env.SIGNUP_LIMIT.limit({ key: 'teacher-reset:' + ip })).success) {
     return page('Too many tries', '<p>Wait a minute and try again.</p>', 429);
   }
-  if (await missesToday(env) >= MISSES_PER_DAY) {
-    return page('Too many wrong codes today', '<p>Too many wrong codes were typed today. Ask your teacher to try again tomorrow.</p>', 429);
-  }
   const code = normaliseCode(fields.get('code'));
   const row = code ? await findCode(env, code) : null;
   if (!row) {
@@ -227,6 +235,9 @@ async function resetPost(request, env) {
   const back = continuation(env, row);
   const returnOrigin = new URL(back.url).origin;
   try {
+    // Checked again at every step: the account may have been disabled, given a role or a group, or had its address changed since the
+    // code was made. Disabled is only accepted while an earlier attempt of ours is waiting to be repaired.
+    if (!await eligibleStudent(env, row.rauthy_id, row.repair_at != null)) return wrongCode();
     if (row.repair_at) {
       await repair(env, row);
       if (row.used_at) return new Response(null, { status: 303, headers: { Location: back.url, 'Cache-Control': 'no-store' } });
