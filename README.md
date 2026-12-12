@@ -75,17 +75,31 @@ address answers before linking it.
 ## Deploy
 
 The site is a Cloudflare Pages project named `lefthanddev`, served at `lefthanddev.com`. It is not
-connected to Git, so **pushing to `main` does not publish it**. Deploy the committed tree by hand:
+connected to Git, so **pushing to `main` does not publish it**. Deploy the committed tree by hand, **from the repository root**:
 
 ```sh
-dir=$(mktemp -d)
+cd ~/Documents/GitHub/LHD        # wrangler takes ./functions from the directory it runs in
+dir=$(mktemp -d -p ~/.cache)
 git archive HEAD ':(exclude)README.md' ':(exclude).gitignore' ':(exclude)signup' ':(exclude)ops' ':(exclude)docs' \
-  ':(exclude)switcher/README.md' ':(exclude)switcher/test' ':(exclude)switcher/tools' | tar -x -C "$dir"
+  ':(exclude)functions' ':(exclude)switcher/README.md' ':(exclude)switcher/test' ':(exclude)switcher/tools' | tar -x -C "$dir"
 npx wrangler pages deploy "$dir" --project-name lefthanddev --branch main
+rm -rf "$dir"
 ```
 
 Exporting `HEAD` first means only committed site files go live: no `README.md`, and no local
 scratch files such as `.wrangler/` or `.playwright-cli/`.
+
+**The deploy must include the Pages Function.** `functions/_middleware.js` hands the publiSH-built pages
+(`/`, `/about`, `/contact`, `/apps`, `/accessibility`, the two tab icons, `/_next/*`, `/api/*`) to the
+`lhdsite-staging` Worker through the project's `LHDSITE` service binding, when the KV switch `LHD_SWITCH`
+says so. `_routes.json` (uploaded with the static files) runs the Function on those paths only; every
+other path is a static file, with the Function never involved. A deploy run from another directory leaves
+the Function out, and those pages quietly go back to the static ones. After every deploy:
+
+- the output says it uploaded a Functions bundle;
+- `curl -sI https://lefthanddev.com/about` carries a `content-security-policy` header while the switch is
+  on (the static pages have none);
+- `node ops/lhdsite-switch/selftest.mjs` passes before deploying a change to the Function.
 
 ## Account signup
 
