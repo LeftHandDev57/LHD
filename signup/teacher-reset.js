@@ -277,26 +277,27 @@ async function resetPost(request, env) {
     if (!proven) {
       // The mark goes in BEFORE the account is switched off: if the write reaches Rauthy but we then see an error, the account is off and
       // the mark is already there, so a later code (or finishPendingRepairs) switches it back on instead of leaving it locked.
-      await env.SIGNUPS.prepare('UPDATE teacher_resets SET repair_at = ? WHERE id = ? AND used_at IS NULL').bind(Date.now(), row.id).run();
-      // Only the FIRST attempt insists the account is still enabled (an administrator may have switched it off since the check). A retry
-      // may be looking at the account we have just switched off ourselves, so it accepts it.
-      let first = true;
+      // It is only written when none is set (a double submit must not take over another request's mark) and only OUR mark is ever dropped.
+      const ours = Date.now();
+      const marked = await env.SIGNUPS.prepare('UPDATE teacher_resets SET repair_at = ? WHERE id = ? AND used_at IS NULL AND repair_at IS NULL').bind(ours, row.id).run();
+      if (!marked.meta.changes) return unavailable(); // another request of the same code is in the middle of this step
+      const dropMark = () => env.SIGNUPS.prepare('UPDATE teacher_resets SET repair_at = NULL WHERE id = ? AND repair_at = ?').bind(row.id, ours).run()
+        .catch(error => console.error('Teacher reset: could not drop a repair mark', row.id, error?.message ?? error?.name));
+      // Attempts insist the account is still enabled (an administrator may have switched it off since the check) until a write has actually
+      // been SENT. After that a retry may be looking at the account we have just switched off ourselves, so it accepts it.
+      let sent = false;
       try {
-        await withRetries(() => {
-          const strict = first;
-          first = false;
-          return rewriteUser(env, row.rauthy_id, { ...settings, verified: false, enabled: false, requireEnabled: strict });
-        });
+        await withRetries(() => rewriteUser(env, row.rauthy_id, { ...settings, verified: false, enabled: false, requireEnabled: !sent, onWrite: () => { sent = true; } }));
       } catch (error) {
         // Refused because someone else switched it off: that is not ours to repair, so drop the mark.
-        if (error instanceof MismatchedAccount) await env.SIGNUPS.prepare('UPDATE teacher_resets SET repair_at = NULL WHERE id = ?').bind(row.id).run().catch(() => {});
+        if (error instanceof MismatchedAccount) await dropMark();
         throw error;
       }
     }
     const result = await resetRequest(env, '/users/' + encodeURIComponent(row.rauthy_id) + '/reset', 'PUT',
       { magic_link_id: context.token, password }, { Cookie: context.cookie, 'x-pwd-csrf-token': context.csrf });
     if (!result.ok) {
-      if (!proven) await repair(env, row).catch(() => {}); // on failure it stays marked and the next visit finishes it
+      if (!proven) await repair(env, row).catch(error => console.error('Teacher reset: could not switch the account back on', row.id, error?.message ?? error?.name)); // it stays marked and the next code finishes it
       if (result.status === 400 || result.status === 406) {
         return passwordPage(code, context.policy, returnOrigin, 'Choose a password that meets the account password requirements.', 'teacher-password', resetPath);
       }

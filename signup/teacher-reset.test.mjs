@@ -106,6 +106,7 @@ function environment(t, overrides = {}) {
       if (method === 'GET') {
         state.userGets = (state.userGets ?? 0) + 1;
         if (state.disableAtGet && state.userGets === state.disableAtGet) user.enabled = false; // an administrator switches it off at exactly this moment
+        if (state.failAndDisableAtGet && state.userGets === state.failAndDisableAtGet) { user.enabled = false; return new Response(null, { status: 503 }); } // the read fails AND an administrator switches it off
         return Response.json(user);
       }
       if (method === 'PUT') {
@@ -866,4 +867,72 @@ test('a refusal because an administrator switched the account off drops the mark
   const response = await start(app, user);
   assert.equal(response.status, 404, 'a teacher cannot bring back an account an administrator switched off');
   assert.equal(app.state.users.get(user.id).enabled, false);
+});
+
+// ---- N6, N7, N8 ---------------------------------------------------------------------------------------------
+
+test('a failed read BEFORE any write does not relax the check: an administrator\'s disable in between is not undone (N6)', async t => {
+  const app = environment(t);
+  const user = await student(app);
+  const code = await issue(app, user);
+  app.state.userGets = 0;
+  app.state.failAndDisableAtGet = 2; // 1st read = eligibility, 2nd = the first switch-off attempt: it fails, and the account is switched off by someone else
+  const response = await app.resetPage({ action: 'teacher-password', code, password: NEW_PASSWORD, confirm: NEW_PASSWORD });
+  assert.equal(response.status, 503);
+  assert.equal(app.state.resetCalls, 0);
+  assert.equal(app.state.users.get(user.id).enabled, false, 'still off, as the administrator left it');
+  assert.equal(resets(app)[0].repair_at, null, 'and no mark that could bring it back');
+  assert.equal((await start(app, user)).status, 404);
+  assert.equal(app.state.users.get(user.id).enabled, false);
+});
+
+test('two submits of the same code at once: one runs, the other is turned away, and nobody loses the mark of the one that runs (N8)', async t => {
+  const app = environment(t);
+  const user = await student(app);
+  const code = await issue(app, user);
+  const submit = () => app.resetPage({ action: 'teacher-password', code, password: NEW_PASSWORD, confirm: NEW_PASSWORD });
+  const [first, second] = await Promise.all([submit(), submit()]);
+  const statuses = [first.status, second.status].sort();
+  assert.equal(statuses[0], 303, 'one of them runs to the end');
+  assert.ok([400, 503].includes(statuses[1]), 'the other is turned away');
+  assert.equal(app.state.users.get(user.id).password, NEW_PASSWORD);
+  assert.deepEqual([app.state.users.get(user.id).enabled, app.state.users.get(user.id).email_verified], [true, false]);
+  assert.equal(resets(app)[0].repair_at, null);
+  assert.equal(app.state.resetCalls, 1, 'the password was saved once');
+});
+
+test('a mark that cannot be dropped is logged, not swallowed (N7)', async t => {
+  const app = environment(t);
+  const user = await student(app);
+  const code = await issue(app, user);
+  app.state.userGets = 0;
+  app.state.disableAtGet = 2;
+  const real = app.env.SIGNUPS.prepare;
+  app.env.SIGNUPS.prepare = sql => {
+    if (/repair_at = NULL WHERE id = \? AND repair_at = \?/.test(sql)) return { bind: () => ({ run: async () => { throw new Error('d1 is down'); } }) };
+    return real(sql);
+  };
+  const errors = [];
+  t.mock.method(console, 'error', (...args) => errors.push(args.join(' ')));
+  await app.resetPage({ action: 'teacher-password', code, password: NEW_PASSWORD, confirm: NEW_PASSWORD });
+  assert.ok(errors.some(line => /could not drop a repair mark/.test(line) && /d1 is down/.test(line)), 'logged');
+});
+
+test('a request that finds another one\'s mark already in place stops, and neither overwrites nor drops that mark (N8)', async t => {
+  const app = environment(t);
+  const user = await student(app);
+  const code = await issue(app, user);
+  const real = app.env.SIGNUPS.prepare;
+  app.env.SIGNUPS.prepare = sql => {
+    if (/SET repair_at = \? WHERE id = \? AND used_at IS NULL/.test(sql)) {
+      app.db.prepare('UPDATE teacher_resets SET repair_at = 123').run(); // a parallel request has just put its own mark in
+    }
+    return real(sql);
+  };
+  const before = app.state.events.length;
+  const response = await app.resetPage({ action: 'teacher-password', code, password: NEW_PASSWORD, confirm: NEW_PASSWORD });
+  assert.equal(response.status, 503);
+  assert.equal(resets(app)[0].repair_at, 123, 'the other request\'s mark is untouched');
+  assert.equal(app.state.resetCalls, 0);
+  assert.equal(app.state.events.slice(before).includes('put-user'), false, 'nothing was written to Rauthy');
 });

@@ -31,7 +31,7 @@ class ReceiptStore:
     reset code that is still good is never destroyed to make room for a new one.
 
     kind 'signup' rows keep Rauthy's new-user setup token for 24 hours. kind 'reset' rows (a teacher-started password reset) keep a
-    password-reset token for one hour, and are only ever filled by a password-reset mail, never by a setup mail.
+    password-reset token for 70 minutes (Rauthy keeps its reset link 70 minutes, a teacher code lasts 60), and are only ever filled by a password-reset mail, never by a setup mail.
     """
 
     def __init__(self, filename):
