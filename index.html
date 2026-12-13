@@ -125,14 +125,15 @@
     @media (max-width: 720px) { .sheet-head .field.optional { display: none; } .sheet-head { gap: 1rem; } .sheet-head nav { gap: 1rem; font-size: 0.82rem; } }
     .sheet-head nav a { white-space: nowrap; }
     /* Narrow phones: About is one scroll away, so the bar keeps its four other items on one line. */
-    @media (max-width: 480px) { .sheet-head nav a.nav-about { display: none; } }
+    @media (max-width: 532px) { .sheet-head nav a.nav-about { display: none; } }
     /* Apps joined the bar; on the narrowest phones Websites steps out (it is card 16 below). */
-    @media (max-width: 420px) { .sheet-head nav a.nav-websites { display: none; } }
+    @media (max-width: 476px) { .sheet-head nav a.nav-websites { display: none; } }
     @media (max-width: 360px) { .sheet-head nav { gap: 0.5rem; font-size: 0.74rem; } }
     .sheet-head .logo { color: var(--ink); display: block; align-self: flex-end; margin-bottom: -0.1rem; }
     .sheet-head .logo svg { display: block; height: 1.9rem; width: auto; }
     .sheet-head .logo:hover { color: var(--red); }
     @media (max-width: 720px) { .sheet-head .logo svg { height: 1.5rem; } .sheet-head .field:not(.optional) { display: none; } }
+    @media (max-width: 844px) { .sheet-head .field:not(.optional) { display: none; } }
     .sheet-head nav { align-items: baseline; }
     .theme-toggle { font: inherit; font-weight: 600; color: var(--ink); background: none; border: 1.5px solid var(--ink); border-radius: 999px; padding: 0.2rem 0.65rem 0.2rem 0.45rem; cursor: pointer; display: inline-flex; align-items: center; gap: 0.4rem; white-space: nowrap; }
     .theme-toggle:hover { color: var(--red); border-color: var(--red); }
@@ -414,7 +415,7 @@
     @media (max-width: 400px) { .sheet-head nav { gap: 0.7rem; } .theme-toggle .tt-label { display: none; } .theme-toggle { padding: 0.25rem 0.4rem; } }
     @media (max-width: 345px) { .sheet-head { gap: 0.6rem; } .sheet-head nav { gap: 0.5rem; } .sheet-head nav a.nav-contact { padding: 0.2rem 0.4rem; } }
     /* Below 1100px the header can't fit Period and Date beside the nav without scrolling sideways. */
-    @media (max-width: 1100px) { .sheet-head .field.optional { display: none; } }
+    @media (max-width: 1163px) { .sheet-head .field.optional { display: none; } }
     .contact { padding: 3.5rem 0 4.5rem; border-top: 2px solid var(--ink); }
     .contact .sheet { position: relative; margin-top: 1.5rem; padding: 2rem 1.5rem 2.1rem; background: var(--card); box-shadow: var(--shadow); border-left: 6px solid var(--red); }
     @media (min-width: 900px) { .contact .sheet { padding: 2.75rem 3rem 2.9rem; display: grid; grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr); column-gap: 3.5rem; align-items: start; } }
