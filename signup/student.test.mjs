@@ -213,10 +213,16 @@ test('the student form says what happens and keeps the sign-in fence', async t =
   assert.match(html, /<input type="hidden" name="student" value="1">/);
   assert.match(html, /You’ll choose your password on the next screen\./);
   assert.match(html, /<button>Create account<\/button>/);
+  // The district drops mail from outside domains, so students are told to use a personal address.
+  assert.match(html, /<small id="email-note">Use a personal email address, not your school one\./);
+  assert.match(html, /could not receive the message that confirms your account or helps you recover it\. An account that is never confirmed is removed after about two weeks\./);
+  // Text only: the email field accepts any address, no domain is blocked.
+  assert.match(html, /<input id="email" name="email" type="email" autocomplete="email" required maxlength="254">/);
   assert.doesNotMatch(html, /Choose a @lefthanddev\.com address/);
   assert.match(response.headers.get('Content-Security-Policy'), /form-action 'self' https:\/\/login\.example/);
   const ordinary = await (await app.get('/signup/?source=bookshelf&return=/tutor&kind=personal')).text();
   assert.doesNotMatch(ordinary, /name="student"/);
+  assert.doesNotMatch(ordinary, /email-note/);
   const wrongReturn = await (await app.get('/signup/?source=bookshelf&return=/tutor/x&kind=personal&student=1')).text();
   assert.doesNotMatch(wrongReturn, /name="student"/);
 });
