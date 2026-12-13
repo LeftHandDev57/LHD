@@ -101,7 +101,7 @@ ${pilot ? '<input type="hidden" name="pilot" value="1">' : ''}
 ${kind === 'branded' ? `<label for="name">Choose your address</label>
 <div class="address"><input id="name" name="name" autocomplete="username" spellcheck="false" autocapitalize="none" required minlength="3" maxlength="30" aria-describedby="address-domain"><span id="address-domain">@lefthanddev.com</span></div>` : ''}
 <label for="email">${kind === 'personal' ? 'Email address' : 'Recovery email'}</label>
-<input id="email" name="email" type="email" autocomplete="email" required maxlength="254">
+<input id="email" name="email" type="email" autocomplete="email" required maxlength="254"${options.student ? ' aria-describedby="email-note"' : ''}>
 ${options.student ? '<small id="email-note">Use a personal email address, not your school one. School email does not accept messages from us, so a school address could not receive the message that confirms your account or helps you recover it. An account that is never confirmed is removed after about two weeks.</small>' : ''}
 <label class="check" for="age13"><input id="age13" name="age13" type="checkbox" value="1" required><span>I&#8217;m 13 or older. Younger students join through their teacher with a class code.</span></label>
 ${options.turnstileSiteKey ? `<div class="cf-turnstile" data-sitekey="${escapeHtml(options.turnstileSiteKey)}" data-theme="auto"></div>
