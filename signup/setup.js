@@ -3,6 +3,7 @@ import { continuation } from './destination.js';
 import { recoveryEnabled } from './recovery.js';
 import { sha256 } from './request.js';
 import { studentRecovered } from './student.js';
+import { completeTeacherSignup, isTeacherSignup, teacherSignin } from './teacher-signup.js';
 import { escapeHtml, page } from './views.js';
 
 const emailLink = /^\/auth\/v1\/users\/([A-Za-z0-9]{8,64})\/reset\/([A-Za-z0-9]{64})$/;
@@ -15,7 +16,7 @@ const expired = () => page('Setup link unavailable', '<p>Use the most recent set
 async function findSignup(env, user) {
   if (!/^[A-Za-z0-9]{8,64}$/.test(user)) return null;
   const signup = await env.SIGNUPS.prepare(
-    'SELECT id, source, return_path, completed_at, expires_at, recovery_email FROM signups WHERE rauthy_id = ?',
+    'SELECT * FROM signups WHERE rauthy_id = ?',
   ).bind(user).first();
   return !env.FIRST_PARTY_CANARY_EMAIL || signup?.recovery_email === env.FIRST_PARTY_CANARY_EMAIL ? signup : null;
 }
@@ -24,7 +25,7 @@ async function verifiedSignup(env, code) {
   if (typeof code !== 'string' || !/^[a-f0-9]{64}$/.test(code)) return null;
   const hash = await sha256(code);
   return env.SIGNUPS.prepare(
-    'SELECT id, source, return_path, completed_at, expires_at, rauthy_id FROM signups ' +
+    'SELECT * FROM signups ' +
     'WHERE token_hash = ? AND one_email = 1 AND verified_at IS NOT NULL AND rauthy_id IS NOT NULL',
   ).bind(hash).first();
 }
@@ -77,6 +78,7 @@ function credentialsPage(data, returnOrigin, message = '') {
 ${message ? `<p role="alert">${escapeHtml(message)}</p>` : ''}
 <form method="post" action="${setupPath}" id="credentials">
 ${hidden('action', reset ? 'reset-password' : 'password')}${hidden('user', data.user)}${hidden('token', data.token)}${hidden('csrf', data.csrf)}
+${data.teacherCode ? hidden('teacher_code', data.teacherCode) : ''}
 <label for="password">New password</label>
 ${minimum ? `<small>Use at least ${minimum} characters.</small>` : ''}
 <input id="password" name="password" type="password" autocomplete="new-password" maxlength="256" required>
@@ -167,6 +169,7 @@ if (passkey && typeof window.PublicKeyCredential?.parseCreationOptionsFromJSON =
     const status = document.getElementById('passkey-status');
     const form = document.getElementById('credentials');
     const proof = Object.fromEntries(['user', 'token', 'csrf'].map(name => [name, form.elements[name].value]));
+    if (form.elements.teacher_code) proof.teacher_code = form.elements.teacher_code.value;
     const request = (action, data) => fetch(location.pathname, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -276,8 +279,15 @@ async function setupPost(request, env) {
   if (!data) return expired();
   if (typeof data.action === 'string' && data.action.startsWith('reset-')) return recoveryPost(request, env, data);
   let signup;
+  let teacherCode;
   if (data.action === 'verified-begin') {
     signup = await verifiedSignup(env, data.code);
+    if (isTeacherSignup(signup)) {
+      teacherCode = data.code;
+      if (signup.completed_at && signup.expires_at >= Date.now()) {
+        return teacherCompletion(env, signup, teacherCode);
+      }
+    }
     if (!isPending(signup)) return expired();
     let token;
     for (let attempt = 0; attempt < 4 && !token; attempt++) {
@@ -291,6 +301,11 @@ async function setupPost(request, env) {
   } else {
     if (typeof data.token !== 'string' || !/^[A-Za-z0-9]{64}$/.test(data.token)) return expired();
     signup = await findSignup(env, data.user);
+    if (isTeacherSignup(signup)) {
+      const authorized = await verifiedSignup(env, data.teacher_code);
+      if (authorized?.id !== signup.id) return expired();
+      teacherCode = data.teacher_code;
+    }
   }
   if (!signup && data.action === 'begin' && env.SIGNUP_NATIVE_FALLBACK === '1' &&
       /^[A-Za-z0-9]{8,64}$/.test(data.user)) {
@@ -304,6 +319,8 @@ async function setupPost(request, env) {
   const path = '/users/' + data.user;
   const back = continuation(env, signup);
   const returnOrigin = new URL(back.url).origin;
+  // Keep the email proof available if account setup succeeds and sending the request needs a retry.
+  data.teacherCode = teacherCode;
 
   if (data.action === 'begin') {
     const response = await authRequest(env, path + '/reset/' + data.token, request);
@@ -339,11 +356,28 @@ async function setupPost(request, env) {
   if (!result.ok) return result.status >= 500 ? temporaryFailure() : expired();
   await env.SIGNUPS.prepare('UPDATE signups SET completed_at = ? WHERE id = ? AND completed_at IS NULL')
     .bind(Date.now(), signup.id).run();
-  const completed = data.action === 'passkey-finish'
+  const completed = teacherCode ? await teacherCompletion(env, signup, teacherCode, data.action === 'passkey-finish') : data.action === 'passkey-finish'
     ? Response.json({ url: back.url }, { headers: { 'Cache-Control': 'no-store' } })
     : new Response(null, { status: 303, headers: { Location: back.url, 'Cache-Control': 'no-store' } });
   completed.headers.append('Set-Cookie', setCookie('', 0));
   return completed;
+}
+
+async function teacherCompletion(env, signup, code, passkey = false) {
+  let url;
+  try {
+    url = await completeTeacherSignup(env, signup);
+  } catch {
+    if (passkey) {
+      url = setupPath + '#verified.' + code;
+    } else {
+      return firstPartyPage('Your LeftHandDev account is ready', `
+<p>We couldn’t send your teacher request to MyOpenSTEM. You can retry here or <a href="${teacherSignin}">sign in to request access</a>.</p>
+<form method="post" action="${setupPath}">${hidden('action', 'verified-begin')}${hidden('code', code)}<button>Retry teacher request</button></form>`, 503);
+    }
+  }
+  return passkey ? Response.json({ url }, { headers: { 'Cache-Control': 'no-store' } }) :
+    new Response(null, { status: 303, headers: { Location: url, 'Cache-Control': 'no-store' } });
 }
 
 function temporaryFailure() {

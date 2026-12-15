@@ -17,6 +17,7 @@ function environment(t, overrides = {}) {
   if (overrides.LHD_ONE_EMAIL_SIGNUP) {
     db.exec(readFileSync(new URL('./migrations/0003_one_email_signup.sql', import.meta.url), 'utf8'));
   }
+  db.exec(readFileSync(new URL('./migrations/0007_myopenstem_teacher_signup.sql', import.meta.url), 'utf8'));
   t.after(() => db.close());
   const email = [];
   const routes = [];
@@ -28,6 +29,13 @@ function environment(t, overrides = {}) {
   const issuer = 'https://login.example';
   const pow = '1:19:1600000000:proof:0';
   t.mock.method(globalThis, 'fetch', async (url, request) => {
+    if (url === 'https://hw.oerbookshelf.app/teacher-signup-callback.php') {
+      assert.equal(request.redirect, 'error');
+      assert.equal(request.method, 'POST');
+      assert.equal(request.headers.Authorization, 'Bearer ' + overrides.MYOPENSTEM_TEACHER_SIGNUP_KEY);
+      state.teacherRequests.push(JSON.parse(request.body));
+      return new Response(null, { status: state.teacherCallbackUnavailable ? 503 : 204 });
+    }
     if (url === issuer + '/auth/v1/oidc/token') {
       assert.equal(request.redirect, 'manual');
       assert.match(request.body.get('code_verifier'), /^[a-f0-9]{64}$/);
@@ -497,9 +505,68 @@ for (const role of ['teacher', 'student']) {
       password: 'test-password', confirm: 'test-password',
     }, cookie);
     assert.equal(completed.status, 303);
-    assert.equal(completed.headers.get('Location'), 'https://hw.oerbookshelf.app' + path);
+    const expected = role === 'teacher' ? '/lefthanddev.php?request=teacher' : path;
+    assert.equal(completed.headers.get('Location'), 'https://hw.oerbookshelf.app' + expected);
   });
 }
+
+test('combined teacher signup submits verified details after password setup and retries only the handoff', async t => {
+  const app = environment(t, {
+    FIRST_PARTY_SIGNUP: '1', LHD_ONE_EMAIL_SIGNUP: '1', SETUP_ORIGIN: 'https://login.example',
+    ACTIVATION_RELAY_URL: 'https://relay.example', ACTIVATION_RELAY_KEY: 'test-relay',
+    MYOPENSTEM_TEACHER_SIGNUP_KEY: 'b'.repeat(64),
+  });
+  app.state.teacherRequests = [];
+  const target = { source: 'myopenstem', return: '/requestteacher.php' };
+  const qs = new URLSearchParams(target);
+  const form = await (await app.get('/signup/?' + qs)).text();
+  assert.match(form, /Request teacher access/);
+  assert.match(form, /Work email/);
+  assert.match(form, /lefthanddev\.php\?request=teacher/);
+  const teacher = { name: 'Taylor Practice', school: 'Example School', directory: 'https://school.example/staff' };
+  const email = 'newteacher@example.com';
+  assert.equal((await app.post('/signup', { ...target, ...teacher, email, school: '' })).status, 400);
+  assert.equal(app.email.length, 0);
+  assert.equal((await app.post('/signup', { ...target, ...teacher, email })).status, 200);
+  const code = app.code();
+  assert.equal((await app.post('/signup/verify', { code })).status, 303);
+  assert.equal(app.state.teacherRequests.length, 0);
+  const start = await app.setup('/signup/setup', { action: 'verified-begin', code });
+  const cookie = start.headers.getSetCookie()[0].split(';', 1)[0];
+  assert.match(await start.text(), /name="teacher_code"/);
+  const credentials = { user: app.user, token: app.token, csrf: 'test-csrf', action: 'password',
+    password: 'test-password', confirm: 'test-password' };
+  assert.equal((await app.setup('/signup/setup', credentials, cookie)).status, 410);
+  app.state.teacherCallbackUnavailable = true;
+  const failed = await app.setup('/signup/setup', { ...credentials, teacher_code: code }, cookie);
+  assert.equal(failed.status, 503);
+  assert.match(await failed.text(), /Retry teacher request/);
+  assert.equal(app.state.credentialWrites, 1);
+  app.state.teacherCallbackUnavailable = false;
+  const retried = await app.setup('/signup/setup', { action: 'verified-begin', code });
+  assert.equal(retried.status, 303);
+  assert.match(retried.headers.get('Location'), /^https:\/\/hw\.oerbookshelf\.app\/teacher-signup-complete\.php\?receipt=\d{10}\.[a-f0-9]{32}\.[a-f0-9]{64}$/);
+  assert.equal(app.state.credentialWrites, 1);
+  assert.deepEqual(app.state.teacherRequests, Array(2).fill({ ...teacher, email, subject: app.user }));
+  assert.equal((await app.setup('/signup/setup', { action: 'verified-begin', code })).status, 303);
+  assert.equal(app.state.teacherRequests.length, 2);
+  assert.equal(app.db.prepare('SELECT teacher_request FROM signups').get().teacher_request, null);
+});
+
+test('work email ownership is confirmed before pointing an existing teacher to sign-in', async t => {
+  const app = environment(t, {
+    FIRST_PARTY_SIGNUP: '1', LHD_ONE_EMAIL_SIGNUP: '1', SETUP_ORIGIN: 'https://login.example',
+    MYOPENSTEM_TEACHER_SIGNUP_KEY: 'b'.repeat(64),
+  });
+  const email = 'existing@example.com';
+  app.accounts.add(email);
+  const started = await app.post('/signup', { source: 'myopenstem', return: '/requestteacher.php',
+    name: 'Taylor Practice', school: 'Example School', email });
+  assert.match(await started.text(), /Check your inbox/);
+  const verified = await app.post('/signup/verify', { code: app.code() });
+  assert.match(await verified.text(), /Sign in to request teacher access/);
+  assert.equal(app.db.prepare('SELECT count(*) AS total FROM signups').get().total, 0);
+});
 
 test('signup exposes first-party recovery and keeps password reset requests private', async t => {
   const app = environment(t, { FIRST_PARTY_SIGNUP: '1', LHD_PASSWORD_RECOVERY: '1', SETUP_ORIGIN: 'https://login.example' });

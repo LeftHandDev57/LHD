@@ -60,6 +60,7 @@ export function continuation(env, signup) {
   const origin = (env.SIGNUP_LOOPBACK === '1' ? app.staging : null) ?? app.production;
   return {
     name: app.name,
-    url: origin + (source === 'bookshelf' ? '/auth/login?' + new URLSearchParams({ return: path }) : path),
+    url: origin + (source === 'bookshelf' ? '/auth/login?' + new URLSearchParams({ return: path }) :
+      source === 'myopenstem' && path === '/requestteacher.php' ? '/lefthanddev.php?request=teacher' : path),
   };
 }

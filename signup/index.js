@@ -7,6 +7,7 @@ import { hex, readForm, sha256 } from './request.js';
 import { handleSetup } from './setup.js';
 import { handleStudentConfirm, handleStudentSetup, startStudentSignup, studentRequested } from './student.js';
 import { handleTeacherReset } from './teacher-reset.js';
+import { isTeacherSignup, teacherSignin, teacherSignupEnabled, teacherSignupFields, validTeacherSignupFields } from './teacher-signup.js';
 import { AddressUnavailable, assertRauthyAddressAvailable, createRauthyAccount, ensureAlias } from './provision.js';
 import { escapeHtml, page, rashioSignupAlternative, signupPage, style, verificationPage, verifyScript } from './views.js';
 
@@ -62,7 +63,9 @@ const unavailable = () => page('Address unavailable', '<p>Choose another LeftHan
 function signupOptions(env, fields) {
   if (env.FIRST_PARTY_SIGNUP !== '1' ||
       (env.FIRST_PARTY_CANARY_EMAIL && fields.get('pilot') !== '1')) return null;
-  return { ...destination(fields.get('source'), fields.get('return')), pilot: Boolean(env.FIRST_PARTY_CANARY_EMAIL), SIGNUP_LOOPBACK: env.SIGNUP_LOOPBACK, inviteOnly: signupMode(env) === 'invite', brandedByInvitation: brandedNeedsInvite(env), turnstileSiteKey: turnstileRequired(env) ? (env.TURNSTILE_SITE_KEY ?? '') : '', ...studentOptions(env, fields), kind: fields.get('kind') === 'branded' ? 'branded' : 'personal' };
+  const target = destination(fields.get('source'), fields.get('return'));
+  const teacher = target.source === 'myopenstem' && target.path === '/requestteacher.php' && teacherSignupEnabled(env);
+  return { ...target, pilot: Boolean(env.FIRST_PARTY_CANARY_EMAIL), SIGNUP_LOOPBACK: env.SIGNUP_LOOPBACK, inviteOnly: signupMode(env) === 'invite', brandedByInvitation: brandedNeedsInvite(env), turnstileSiteKey: turnstileRequired(env) ? (env.TURNSTILE_SITE_KEY ?? '') : '', ...studentOptions(env, fields), teacher, kind: !teacher && fields.get('kind') === 'branded' ? 'branded' : 'personal' };
 }
 
 // Student sign-up mode (LHD_STUDENT_SIGNUP): the form carries the flag only when every condition holds.
@@ -78,6 +81,8 @@ async function sendVerification(env, request, fields) {
   const kind = options?.kind ?? 'branded';
   const name = (fields.get('name') ?? '').trim().toLowerCase();
   const email = (fields.get('email') ?? '').trim().toLowerCase();
+  const teacher = options?.teacher ? teacherSignupFields(fields) : null;
+  if (teacher) options.teacherValues = { ...teacher, email };
   const oneEmail = Boolean(options && env.LHD_ONE_EMAIL_SIGNUP === '1' &&
     (!env.LHD_ONE_EMAIL_CANARY_EMAILS || env.LHD_ONE_EMAIL_CANARY_EMAILS.split(',').includes(email)));
   if (options?.pilot && email !== env.FIRST_PARTY_CANARY_EMAIL) {
@@ -92,7 +97,10 @@ async function sendVerification(env, request, fields) {
     return signupPage('Enter an available name with 3–30 letters, digits, periods or hyphens.', options);
   }
   if (!validSignupEmail(email)) {
-    return signupPage('Enter an email address you already own outside lefthanddev.com.', options);
+    return signupPage(teacher ? 'Enter your work email address.' : 'Enter an email address you already own outside lefthanddev.com.', options);
+  }
+  if (teacher && !validTeacherSignupFields(teacher)) {
+    return signupPage('Enter your name and school or college. If you include a staff directory link, use an HTTPS address.', options);
   }
   if (signupMode(env) === 'invite' && !(await invited(env, email))) {
     return inviteInbox();
@@ -122,9 +130,14 @@ async function sendVerification(env, request, fields) {
   const id = crypto.randomUUID();
   const now = Date.now();
   await env.SIGNUPS.prepare('DELETE FROM signups WHERE verified_at IS NULL AND expires_at < ?').bind(now).run();
-  const extraColumns = (options ? ', kind, source, return_path' : '') + (oneEmail ? ', one_email' : '');
-  const extraParams = (options ? ', ?, ?, ?' : '') + (oneEmail ? ', 1' : '');
+  if (teacher) {
+    await env.SIGNUPS.prepare('UPDATE signups SET teacher_request = NULL WHERE teacher_request IS NOT NULL AND expires_at < ?')
+      .bind(now).run();
+  }
+  const extraColumns = (options ? ', kind, source, return_path' : '') + (oneEmail ? ', one_email' : '') + (teacher ? ', teacher_request' : '');
+  const extraParams = (options ? ', ?, ?, ?' : '') + (oneEmail ? ', 1' : '') + (teacher ? ', ?' : '');
   const details = options ? [kind, options.source, options.path] : [];
+  if (teacher) details.push(JSON.stringify(teacher));
   const signupName = kind === 'personal' ? email : name;
   const inserted = await env.SIGNUPS.prepare(`INSERT INTO signups
     (id, token_hash, name, recovery_email, expires_at${extraColumns})
@@ -153,7 +166,7 @@ async function sendVerification(env, request, fields) {
 
 function finish(env, signup, code) {
   if (signup.one_email === 1) {
-    if (signup.completed_at) return page('Account setup complete', '<p>Sign in to your LeftHandDev account.</p>');
+    if (signup.completed_at && !isTeacherSignup(signup)) return page('Account setup complete', '<p>Sign in to your LeftHandDev account.</p>');
     return new Response(null, {
       status: 303,
       headers: { Location: env.SETUP_ORIGIN + '/signup/setup#verified.' + code, 'Cache-Control': 'no-store' },
@@ -233,6 +246,10 @@ async function confirm(env, fields) {
     if (error instanceof AddressUnavailable && !existing.alias_id) {
       await env.SIGNUPS.prepare('DELETE FROM signups WHERE id = ? AND lease = ? AND alias_id IS NULL')
         .bind(existing.id, lease).run();
+      if (isTeacherSignup(existing)) {
+        return page('You already have a LeftHandDev account',
+          `<p><a href="${teacherSignin}">Sign in to request teacher access</a></p>`);
+      }
       return unavailable();
     }
     const reason = error instanceof Error &&

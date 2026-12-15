@@ -1,3 +1,5 @@
+import { teacherSignin } from './teacher-signup.js';
+
 const css = `
 @font-face{font-family:Bricolage;src:url(/fonts/bricolage-latin.woff2) format("woff2");font-weight:200 800;font-display:swap}
 :root{color-scheme:light dark;--paper:#f4f4f1;--card:#fbfbf9;--ink:#1c1f24;--accent:#4e2a84;--soft:#414852;--grid:#4a86cc14}
@@ -84,13 +86,13 @@ export function rashioSignupAlternative(source, env = {}) {
 
 export function signupPage(error = '', options = null) {
   if (options) {
-    const { source, path, kind, pilot } = options;
+    const { source, path, kind, pilot, teacher, teacherValues = {} } = options;
     const alternate = kind === 'personal' ? 'branded' : 'personal';
     const alternateUrl = '/signup/?' + new URLSearchParams({ source, return: path, kind: alternate, ...(pilot ? { pilot: '1' } : {}) });
-    const response = page('Create a LeftHandDev account', `
-<p>Use one account across LeftHandDev apps.</p>
+    const response = page(teacher ? 'Request teacher access' : 'Create a LeftHandDev account', `
+${teacher ? '<p>Use your work email to create a LeftHandDev account and request teacher access to MyOpenSTEM.</p>' : '<p>Use one account across LeftHandDev apps.</p>'}
 ${options.inviteOnly ? '<p>Signup is by invitation. Enter the email address your invitation was sent to.</p>' : ''}
-${options.student || (kind === 'personal' && options.brandedByInvitation) ? '' : `<p><a href="${escapeHtml(alternateUrl)}">${kind === 'personal' ? 'Choose a @lefthanddev.com address' : 'Sign up with an email you already own'}</a></p>`}
+${teacher || options.student || (kind === 'personal' && options.brandedByInvitation) ? '' : `<p><a href="${escapeHtml(alternateUrl)}">${kind === 'personal' ? 'Choose a @lefthanddev.com address' : 'Sign up with an email you already own'}</a></p>`}
 ${error ? `<p role="alert">${escapeHtml(error)}</p>` : ''}
 <form method="post" action="/signup">
 <input type="hidden" name="source" value="${escapeHtml(source)}">
@@ -100,14 +102,21 @@ ${options.student ? '<input type="hidden" name="student" value="1">' : ''}
 ${pilot ? '<input type="hidden" name="pilot" value="1">' : ''}
 ${kind === 'branded' ? `<label for="name">Choose your address</label>
 <div class="address"><input id="name" name="name" autocomplete="username" spellcheck="false" autocapitalize="none" required minlength="3" maxlength="30" aria-describedby="address-domain"><span id="address-domain">@lefthanddev.com</span></div>` : ''}
-<label for="email">${kind === 'personal' ? 'Email address' : 'Recovery email'}</label>
-<input id="email" name="email" type="email" autocomplete="email" required maxlength="254"${options.student ? ' aria-describedby="email-note"' : ''}>
+${teacher ? `<label for="name">Full name</label>
+<input id="name" name="name" autocomplete="name" maxlength="101" required value="${escapeHtml(teacherValues.name ?? '')}">
+<label for="school">School or college</label>
+<input id="school" name="school" autocomplete="organization" maxlength="200" required value="${escapeHtml(teacherValues.school ?? '')}">` : ''}
+<label for="email">${teacher ? 'Work email' : kind === 'personal' ? 'Email address' : 'Recovery email'}</label>
+<input id="email" name="email" type="email" autocomplete="email" required maxlength="254"${teacher ? ` value="${escapeHtml(teacherValues.email ?? '')}"` : ''}${options.student ? ' aria-describedby="email-note"' : ''}>
+${teacher ? `<label for="directory">Staff directory link (optional)</label>
+<input id="directory" name="directory" type="url" maxlength="500" value="${escapeHtml(teacherValues.directory ?? '')}">` : ''}
 ${options.student ? '<small id="email-note">Use a personal email address, not your school one. School email does not accept messages from us, so a school address could not receive the message that confirms your account or helps you recover it. An account that is never confirmed is removed after about two weeks.</small>' : ''}
-<label class="check" for="age13"><input id="age13" name="age13" type="checkbox" value="1" required><span>I&#8217;m 13 or older. Younger students join through their teacher with a class code.</span></label>
+<label class="check" for="age13"><input id="age13" name="age13" type="checkbox" value="1" required><span>I&#8217;m 13 or older.${teacher ? '' : ' Younger students join through their teacher with a class code.'}</span></label>
 ${options.turnstileSiteKey ? `<div class="cf-turnstile" data-sitekey="${escapeHtml(options.turnstileSiteKey)}" data-theme="auto"></div>
 <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>` : ''}
 ${options.student ? '<small>You’ll choose your password on the next screen. We’ll email this address a link to confirm it later by choosing a new password; you can sign in before then. Accounts that are never confirmed are removed after 14 days.</small>' : ''}
 <button>${options.student ? 'Create account' : 'Send verification email'}</button></form>
+${teacher ? `<p><a href="${teacherSignin}">Sign in if you already have a LeftHandDev account</a></p>` : ''}
 ${rashioSignupAlternative(source, options)}`, error ? 400 : 200, true, { turnstile: Boolean(options.turnstileSiteKey) });
     // After the form, the browser goes straight to the set-password page on the login host.
     if (options.student && options.setupOrigin) {
