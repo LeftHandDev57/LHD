@@ -28,11 +28,14 @@ export async function completeTeacherSignup(env, signup) {
   if (!signup.teacher_submitted_at) {
     const details = JSON.parse(signup.teacher_request);
     const result = await fetch(myOpenStemOrigin + '/teacher-signup-callback.php', {
-      method: 'POST', redirect: 'error', signal: AbortSignal.timeout(12000),
+      method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(12000),
       headers: { Authorization: 'Bearer ' + secret, 'Content-Type': 'application/json' },
       body: JSON.stringify({ ...details, subject: signup.rauthy_id, email: signup.recovery_email }),
     });
-    if (result.status !== 204) throw new Error('Teacher request could not be saved');
+    if (result.status !== 204) {
+      console.warn('MyOpenSTEM teacher signup callback rejected', result.status, result.headers.get('cf-mitigated') === 'challenge');
+      throw new Error('Teacher request could not be saved');
+    }
     await env.SIGNUPS.prepare('UPDATE signups SET teacher_submitted_at = ?, teacher_request = NULL WHERE id = ? AND teacher_submitted_at IS NULL')
       .bind(Date.now(), signup.id).run();
   }

@@ -367,7 +367,8 @@ async function teacherCompletion(env, signup, code, passkey = false) {
   let url;
   try {
     url = await completeTeacherSignup(env, signup);
-  } catch {
+  } catch (error) {
+    console.warn('MyOpenSTEM teacher signup handoff failed', error?.name);
     if (passkey) {
       url = setupPath + '#verified.' + code;
     } else {

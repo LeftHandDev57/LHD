@@ -30,7 +30,7 @@ function environment(t, overrides = {}) {
   const pow = '1:19:1600000000:proof:0';
   t.mock.method(globalThis, 'fetch', async (url, request) => {
     if (url === 'https://hw.oerbookshelf.app/teacher-signup-callback.php') {
-      assert.equal(request.redirect, 'error');
+      assert.equal(request.redirect, 'manual');
       assert.equal(request.method, 'POST');
       assert.equal(request.headers.Authorization, 'Bearer ' + overrides.MYOPENSTEM_TEACHER_SIGNUP_KEY);
       state.teacherRequests.push(JSON.parse(request.body));
