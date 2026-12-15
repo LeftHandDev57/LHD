@@ -468,6 +468,39 @@ for (const kind of ['personal', 'branded']) {
   });
 }
 
+for (const role of ['teacher', 'student']) {
+  test(`MyOpenSTEM ${role} signup returns to its request page after verification and password setup`, async t => {
+    const app = environment(t, {
+      FIRST_PARTY_SIGNUP: '1', LHD_ONE_EMAIL_SIGNUP: '1', SETUP_ORIGIN: 'https://login.example',
+      LHD_BRANDED_LOGIN: '1', ACTIVATION_RELAY_URL: 'https://relay.example', ACTIVATION_RELAY_KEY: 'test-relay',
+    });
+    const path = `/request${role}.php`;
+    const query = new URLSearchParams({
+      client_id: 'myopenstem', redirect_uri: 'https://hw.oerbookshelf.app/lefthanddevcallback.php',
+      lhd_signup_return: path, state: 'original-sign-in-state',
+    });
+    const signin = await worker.fetch(new Request(app.env.SETUP_ORIGIN + '/auth/v1/oidc/authorize?' + query,
+      { headers: { Accept: 'text/html' } }), app.env);
+    const signupLink = (await signin.text()).match(/href="https:\/\/lefthanddev\.com(\/signup\/\?[^"\s]+)"/)[1];
+    const signup = await app.get(signupLink.replaceAll('&amp;', '&'));
+    const form = await signup.text();
+    assert.match(form, /name="source" value="myopenstem"/);
+    assert.match(form, new RegExp(`name="return" value="${path.replace('.', '\\.')}"`));
+    assert.doesNotMatch(form, /original-sign-in-state/);
+    assert.equal((await app.post('/signup', { kind: 'personal', email: 'pilot@example.com', source: 'myopenstem', return: path })).status, 200);
+    const code = app.code();
+    assert.equal((await app.post('/signup/verify', { code })).status, 303);
+    const start = await app.setup('/signup/setup', { action: 'verified-begin', code });
+    const cookie = start.headers.getSetCookie()[0].split(';', 1)[0];
+    const completed = await app.setup('/signup/setup', {
+      user: app.user, token: app.token, csrf: 'test-csrf', action: 'password',
+      password: 'test-password', confirm: 'test-password',
+    }, cookie);
+    assert.equal(completed.status, 303);
+    assert.equal(completed.headers.get('Location'), 'https://hw.oerbookshelf.app' + path);
+  });
+}
+
 test('signup exposes first-party recovery and keeps password reset requests private', async t => {
   const app = environment(t, { FIRST_PARTY_SIGNUP: '1', LHD_PASSWORD_RECOVERY: '1', SETUP_ORIGIN: 'https://login.example' });
   const landing = await app.get('/signup');

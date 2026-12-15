@@ -44,6 +44,26 @@ test('the page works when the proxy forwards it under the site origin', async t 
   assert.equal(account.status, 200);
 });
 
+test('only the registered MyOpenSTEM client receives a pilot signup destination', async t => {
+  silent(t);
+  const authorize = async (client_id, redirect_uri, lhd_signup_return) => {
+    const qs = new URLSearchParams({ client_id, redirect_uri, lhd_signup_return });
+    return (await worker.fetch(visit('/auth/v1/oidc/authorize?' + qs), env)).text();
+  };
+  const callback = 'https://hw.oerbookshelf.app/lefthanddevcallback.php';
+  for (const role of ['teacher', 'student']) {
+    assert.match(await authorize('myopenstem', callback, `/request${role}.php`),
+      new RegExp(`href="https://lefthanddev\\.com/signup/\\?source=myopenstem&amp;return=%2Frequest${role}\\.php"`));
+  }
+  const defaultPage = await authorize('myopenstem', callback, '//outside.example/');
+  assert.match(defaultPage, /source=myopenstem&amp;return=%2Findex\.php/);
+  assert.doesNotMatch(defaultPage, /outside\.example/);
+  for (const body of [await authorize('myopenstem', 'https://outside.example/cb', '/requestteacher.php'),
+    await authorize('another-client', callback, '/requeststudent.php')]) {
+    assert.match(body, /href="https:\/\/lefthanddev\.com\/signup\/"/);
+  }
+});
+
 test('an authorize visit without a client is refused', async t => {
   silent(t);
   assert.equal((await worker.fetch(visit('/auth/v1/oidc/authorize'), env)).status, 400);

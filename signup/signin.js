@@ -1,5 +1,6 @@
-import { page } from './views.js';
+import { escapeHtml, page } from './views.js';
 import { accountScript, accountView, signedOutView } from './account.js';
+import { destination, myOpenStemOrigin } from './destination.js';
 
 // Branded sign-in, account and sign-out pages for every LeftHandDev app. They are served on the
 // login origin (SETUP_ORIGIN) so Rauthy's __Host- cookies and WebAuthn RP origin stay valid, and
@@ -224,7 +225,10 @@ async function start() {
   // redirect: 'manual' because with prompt=none and nobody signed in Rauthy answers with a redirect back
   // to the app (error=login_required). A script cannot read that address, and following it would be
   // refused by this page's policy, so the page says the same thing itself (see backToApp).
-  const visit = await within(30000, signal => fetch(location.pathname + location.search, {credentials: 'same-origin', headers: {Accept: '*/*'}, redirect: 'manual', signal}));
+  const authorizeQuery = new URLSearchParams(query);
+  authorizeQuery.delete('lhd_signup_return');
+  const search = query.has('lhd_signup_return') ? '?' + authorizeQuery : location.search;
+  const visit = await within(30000, signal => fetch(location.pathname + search, {credentials: 'same-origin', headers: {Accept: '*/*'}, redirect: 'manual', signal}));
   if (visit.type === 'opaqueredirect') {
     if (wantsNoForm) return 'no-session';
     throw failed;
@@ -590,7 +594,18 @@ const googleBlock = env => googleProviderId(env)
   ? `<p><button id="google" type="button" class="provider" data-provider="${googleProviderId(env)}" disabled>${googleMark}<span>Sign in with Google</span></button></p>\n`
   : '';
 
-const view = env => withConnect(page('Sign in', `
+const isMyOpenStem = query => query.get('client_id') === 'myopenstem' &&
+  query.get('redirect_uri') === myOpenStemOrigin + '/lefthanddevcallback.php';
+
+function signupNav(path) {
+  const url = new URL('https://lefthanddev.com/signup/');
+  if (path !== null) {
+    url.search = new URLSearchParams({ source: 'myopenstem', return: path });
+  }
+  return `<nav aria-label="Account"><a href="${escapeHtml(url.href)}">Create an account</a></nav>`;
+}
+
+const view = (env, signupReturn) => withConnect(page('Sign in', `
 <p id="signin-continue" role="status" hidden>Signing you in… <a href="/account">Use a different account</a></p>
 <div id="signin-consent" hidden>
 <p id="consent-text">Continue with your signed-in account?</p>
@@ -598,7 +613,7 @@ const view = env => withConnect(page('Sign in', `
 <p><a id="consent-other" href="/account">Use a different account</a></p>
 </div>
 <div id="signin-ui" class="checking">
-<p>Use your LeftHandDev account. One sign-in works across every app.</p>
+<p>${signupReturn ? 'Use your LeftHandDev account to continue to MyOpenSTEM.' : 'Use your LeftHandDev account. One sign-in works across every app.'}</p>
 <form id="signin" method="post" action="javascript:void(0)">
 <label for="email">Email address</label>
 <input id="email" name="email" type="email" autocomplete="username webauthn" maxlength="254" required autofocus>
@@ -620,7 +635,7 @@ ${googleBlock(env)}<p id="signin-status" role="status" aria-live="polite"></p>
 <p id="terms-status" role="status" aria-live="polite" tabindex="-1"></p>
 </div>
 <noscript>Enable JavaScript to sign in.</noscript>
-<script src="/signin/app.js" defer></script>`, 200, '<nav aria-label="Account"><a href="https://lefthanddev.com/signup/">Create an account</a></nav>'));
+<script src="/signin/app.js" defer></script>`, 200, signupNav(signupReturn)));
 
 const providerView = () => withConnect(page('Signing you in', `
 <p id="provider-status" role="status" aria-live="polite">Finishing your sign-in…</p>
@@ -635,7 +650,7 @@ const providerView = () => withConnect(page('Signing you in', `
 <p id="terms-status" role="status" aria-live="polite" tabindex="-1"></p>
 </div>
 <noscript>Enable JavaScript to sign in.</noscript>
-<script src="/signin/provider.js" defer></script>`, 200, '<nav aria-label="Account"><a href="https://lefthanddev.com/signup/">Create an account</a></nav>'));
+<script src="/signin/provider.js" defer></script>`, 200, signupNav(null)));
 
 const unavailable = () => page('Sign in is unavailable', '<p>Go back to the app and try again in a moment.</p>', 400);
 
@@ -704,7 +719,10 @@ export async function handleSignin(request, env, original) {
   if (pathname === providerCallbackPath && isNavigation(request)) return providerView();
   if (rawPages.has(pathname) && isNavigation(request)) return redirect('/account');
   if (pathname === authorizePath && isNavigation(request)) {
-    return ['client_id', 'redirect_uri'].every(name => url.searchParams.get(name)) ? view(env) : unavailable();
+    const query = url.searchParams;
+    if (!query.get('client_id') || !query.get('redirect_uri')) return unavailable();
+    const signupReturn = isMyOpenStem(query) ? destination('myopenstem', query.get('lhd_signup_return')).path : null;
+    return view(env, signupReturn);
   }
   return null;
 }

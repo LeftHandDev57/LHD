@@ -1,3 +1,5 @@
+export const myOpenStemOrigin = 'https://hw.oerbookshelf.app';
+
 const products = {
   rashio: {
     name: 'rāSHio',
@@ -14,6 +16,10 @@ const products = {
     production: 'https://oerbookshelf.app',
     staging: 'http://localhost:18705',
   },
+  myopenstem: {
+    name: 'MyOpenSTEM',
+    production: myOpenStemOrigin,
+  },
 };
 
 export function destination(source, returnPath) {
@@ -21,6 +27,10 @@ export function destination(source, returnPath) {
   if (!Object.hasOwn(products, source)) return { source: '', path: '/' };
   if (source === 'rashio') return { source, path: '/signin.html' };
   if (source === 'officecraft') return { source, path: '/account' };
+  if (source === 'myopenstem') {
+    const path = ['/requestteacher.php', '/requeststudent.php'].includes(returnPath) ? returnPath : '/index.php';
+    return { source, path };
+  }
   return { source, path: localPath(returnPath) };
 }
 
@@ -47,7 +57,7 @@ export function continuation(env, signup) {
   }
   if (!Object.hasOwn(products, source)) return { name: 'LeftHandDev', url: env.SITE_ORIGIN + '/' };
   const app = products[source];
-  const origin = env.SIGNUP_LOOPBACK === '1' ? app.staging : app.production;
+  const origin = (env.SIGNUP_LOOPBACK === '1' ? app.staging : null) ?? app.production;
   return {
     name: app.name,
     url: origin + (source === 'bookshelf' ? '/auth/login?' + new URLSearchParams({ return: path }) : path),
