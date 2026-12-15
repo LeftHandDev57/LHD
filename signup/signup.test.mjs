@@ -530,6 +530,8 @@ test('combined teacher signup submits verified details after password setup and 
   assert.equal((await app.post('/signup', { ...target, ...teacher, email })).status, 200);
   const code = app.code();
   assert.equal((await app.post('/signup/verify', { code })).status, 303);
+  const setupLanding = await app.setup('/signup/setup');
+  assert.match(setupLanding.headers.get('Content-Security-Policy'), /form-action 'self' https:\/\/hw\.oerbookshelf\.app/);
   assert.equal(app.state.teacherRequests.length, 0);
   const start = await app.setup('/signup/setup', { action: 'verified-begin', code });
   const cookie = start.headers.getSetCookie()[0].split(';', 1)[0];
@@ -541,6 +543,7 @@ test('combined teacher signup submits verified details after password setup and 
   const failed = await app.setup('/signup/setup', { ...credentials, teacher_code: code }, cookie);
   assert.equal(failed.status, 503);
   assert.match(await failed.text(), /Retry teacher request/);
+  assert.match(failed.headers.get('Content-Security-Policy'), /form-action 'self' https:\/\/hw\.oerbookshelf\.app/);
   assert.equal(app.state.credentialWrites, 1);
   app.state.teacherCallbackUnavailable = false;
   const retried = await app.setup('/signup/setup', { action: 'verified-begin', code });

@@ -1,9 +1,9 @@
 import { activationToken } from './activation-relay.js';
-import { continuation } from './destination.js';
+import { continuation, myOpenStemOrigin } from './destination.js';
 import { recoveryEnabled } from './recovery.js';
 import { sha256 } from './request.js';
 import { studentRecovered } from './student.js';
-import { completeTeacherSignup, isTeacherSignup, teacherSignin } from './teacher-signup.js';
+import { completeTeacherSignup, isTeacherSignup, teacherSignin, teacherSignupEnabled } from './teacher-signup.js';
 import { escapeHtml, page } from './views.js';
 
 const emailLink = /^\/auth\/v1\/users\/([A-Za-z0-9]{8,64})\/reset\/([A-Za-z0-9]{64})$/;
@@ -57,12 +57,12 @@ function firstPartyPage(title, body, status = 200, returnOrigin = null) {
 }
 
 const hidden = (name, value) => `<input type="hidden" name="${name}" value="${escapeHtml(value)}">`;
-const setupLanding = () => firstPartyPage('Verify your email', `
+const setupLanding = env => firstPartyPage('Verify your email', `
 <p>Continue to finish setting up your LeftHandDev account.</p>
 <form method="post" action="${setupPath}">
 ${hidden('action', 'begin')}${hidden('user', '')}${hidden('token', '')}${hidden('code', '')}
 <button id="continue" disabled>Continue</button>
-</form><script src="/signup/setup.js" defer></script>`);
+</form><script src="/signup/setup.js" defer></script>`, 200, teacherSignupEnabled(env) ? myOpenStemOrigin : null);
 const recoveryLanding = () => firstPartyPage('Reset your password', `
 <form method="post" action="${setupPath}">
 ${hidden('action', 'reset-begin')}${hidden('user', '')}${hidden('token', '')}
@@ -374,7 +374,7 @@ async function teacherCompletion(env, signup, code, passkey = false) {
     } else {
       return firstPartyPage('Your LeftHandDev account is ready', `
 <p>We couldn’t send your teacher request to MyOpenSTEM. You can retry here or <a href="${teacherSignin}">sign in to request access</a>.</p>
-<form method="post" action="${setupPath}">${hidden('action', 'verified-begin')}${hidden('code', code)}<button>Retry teacher request</button></form>`, 503);
+<form method="post" action="${setupPath}">${hidden('action', 'verified-begin')}${hidden('code', code)}<button>Retry teacher request</button></form>`, 503, myOpenStemOrigin);
     }
   }
   return passkey ? Response.json({ url }, { headers: { 'Cache-Control': 'no-store' } }) :
@@ -397,7 +397,7 @@ export async function handleSetup(request, env) {
           return firstPartyPage('Password updated', '<p>You can now sign in using your new password.</p><p><a href="/auth/v1/account">Sign in to LeftHandDev</a></p>');
         }
         if (recoveryEnabled(env) && url.searchParams.get('reset') === '1') return recoveryLanding();
-        return setupLanding();
+        return setupLanding(env);
       }
       const link = emailLink.exec(url.pathname);
       if (link && url.searchParams.get('type') === 'password_reset' && recoveryEnabled(env) &&
