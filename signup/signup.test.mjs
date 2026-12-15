@@ -510,7 +510,7 @@ for (const role of ['teacher', 'student']) {
   });
 }
 
-test('combined teacher signup submits verified details after password setup and retries only the handoff', async t => {
+test('teacher signup verifies the personal address and sends the school address for review after setup', async t => {
   const app = environment(t, {
     FIRST_PARTY_SIGNUP: '1', LHD_ONE_EMAIL_SIGNUP: '1', SETUP_ORIGIN: 'https://login.example',
     ACTIVATION_RELAY_URL: 'https://relay.example', ACTIVATION_RELAY_KEY: 'test-relay',
@@ -521,15 +521,23 @@ test('combined teacher signup submits verified details after password setup and 
   const qs = new URLSearchParams(target);
   const form = await (await app.get('/signup/?' + qs)).text();
   assert.match(form, /Request teacher access/);
-  assert.match(form, /Work email/);
+  assert.match(form, /School email/);
+  assert.match(form, /Personal email for sign-in \(optional\)/);
   assert.match(form, /lefthanddev\.php\?request=teacher/);
   const teacher = { name: 'Taylor Practice', school: 'Example School', directory: 'https://school.example/staff' };
   const email = 'newteacher@example.com';
-  assert.equal((await app.post('/signup', { ...target, ...teacher, email, school: '' })).status, 400);
+  const work_email = 'taylor@school.example';
+  const formFields = { ...target, ...teacher, email, work_email };
+  assert.equal((await app.post('/signup', { ...formFields, school: '' })).status, 400);
+  assert.equal((await app.post('/signup', { ...formFields, work_email: '' })).status, 400);
+  assert.equal((await app.post('/signup', { ...formFields, email: 'invalid' })).status, 400);
   assert.equal(app.email.length, 0);
-  assert.equal((await app.post('/signup', { ...target, ...teacher, email })).status, 200);
+  assert.equal((await app.post('/signup', formFields)).status, 200);
+  assert.equal(app.email.length, 1);
+  assert.equal(app.email[0].to, email);
   const code = app.code();
   assert.equal((await app.post('/signup/verify', { code })).status, 303);
+  assert.deepEqual([...app.accounts], [email]);
   const setupLanding = await app.setup('/signup/setup');
   assert.match(setupLanding.headers.get('Content-Security-Policy'), /form-action 'self' https:\/\/hw\.oerbookshelf\.app/);
   assert.equal(app.state.teacherRequests.length, 0);
@@ -550,10 +558,33 @@ test('combined teacher signup submits verified details after password setup and 
   assert.equal(retried.status, 303);
   assert.match(retried.headers.get('Location'), /^https:\/\/hw\.oerbookshelf\.app\/teacher-signup-complete\.php\?receipt=\d{10}\.[a-f0-9]{32}\.[a-f0-9]{64}$/);
   assert.equal(app.state.credentialWrites, 1);
-  assert.deepEqual(app.state.teacherRequests, Array(2).fill({ ...teacher, email, subject: app.user }));
+  assert.deepEqual(app.state.teacherRequests, Array(2).fill({ ...teacher, email: work_email, subject: app.user }));
   assert.equal((await app.setup('/signup/setup', { action: 'verified-begin', code })).status, 303);
   assert.equal(app.state.teacherRequests.length, 2);
   assert.equal(app.db.prepare('SELECT teacher_request FROM signups').get().teacher_request, null);
+});
+
+test('teachers can sign up using only their school address and finish signup records made before the extra field', async t => {
+  const app = environment(t, {
+    FIRST_PARTY_SIGNUP: '1', LHD_ONE_EMAIL_SIGNUP: '1', SETUP_ORIGIN: 'https://login.example',
+    ACTIVATION_RELAY_URL: 'https://relay.example', ACTIVATION_RELAY_KEY: 'test-relay',
+    MYOPENSTEM_TEACHER_SIGNUP_KEY: 'b'.repeat(64),
+  });
+  app.state.teacherRequests = [];
+  const schoolAddress = 'taylor@school.example';
+  const started = await app.post('/signup', { source: 'myopenstem', return: '/requestteacher.php',
+    name: 'Taylor Practice', school: 'Example School', work_email: schoolAddress, email: '' });
+  assert.equal(started.status, 200);
+  assert.equal(app.email[0].to, schoolAddress);
+  app.db.prepare("UPDATE signups SET teacher_request=json_remove(teacher_request,'$.work_email')").run();
+  const code = app.code();
+  assert.equal((await app.post('/signup/verify', { code })).status, 303);
+  const start = await app.setup('/signup/setup', { action: 'verified-begin', code });
+  const cookie = start.headers.getSetCookie()[0].split(';', 1)[0];
+  const done = await app.setup('/signup/setup', { user: app.user, token: app.token, csrf: 'test-csrf', action: 'password',
+    teacher_code: code, password: 'test-password', confirm: 'test-password' }, cookie);
+  assert.equal(done.status, 303);
+  assert.equal(app.state.teacherRequests[0].email, schoolAddress);
 });
 
 test('work email ownership is confirmed before pointing an existing teacher to sign-in', async t => {

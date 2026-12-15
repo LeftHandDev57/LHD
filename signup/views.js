@@ -90,7 +90,7 @@ export function signupPage(error = '', options = null) {
     const alternate = kind === 'personal' ? 'branded' : 'personal';
     const alternateUrl = '/signup/?' + new URLSearchParams({ source, return: path, kind: alternate, ...(pilot ? { pilot: '1' } : {}) });
     const response = page(teacher ? 'Request teacher access' : 'Create a LeftHandDev account', `
-${teacher ? '<p>Use your work email to create a LeftHandDev account and request teacher access to MyOpenSTEM.</p>' : '<p>Use one account across LeftHandDev apps.</p>'}
+${teacher ? '<p>Enter your school details to request teacher access to MyOpenSTEM.</p>' : '<p>Use one account across LeftHandDev apps.</p>'}
 ${options.inviteOnly ? '<p>Signup is by invitation. Enter the email address your invitation was sent to.</p>' : ''}
 ${teacher || options.student || (kind === 'personal' && options.brandedByInvitation) ? '' : `<p><a href="${escapeHtml(alternateUrl)}">${kind === 'personal' ? 'Choose a @lefthanddev.com address' : 'Sign up with an email you already own'}</a></p>`}
 ${error ? `<p role="alert">${escapeHtml(error)}</p>` : ''}
@@ -105,9 +105,14 @@ ${kind === 'branded' ? `<label for="name">Choose your address</label>
 ${teacher ? `<label for="name">Full name</label>
 <input id="name" name="name" autocomplete="name" maxlength="101" required value="${escapeHtml(teacherValues.name ?? '')}">
 <label for="school">School or college</label>
-<input id="school" name="school" autocomplete="organization" maxlength="200" required value="${escapeHtml(teacherValues.school ?? '')}">` : ''}
-<label for="email">${teacher ? 'Work email' : kind === 'personal' ? 'Email address' : 'Recovery email'}</label>
-<input id="email" name="email" type="email" autocomplete="email" required maxlength="254"${teacher ? ` value="${escapeHtml(teacherValues.email ?? '')}"` : ''}${options.student ? ' aria-describedby="email-note"' : ''}>
+<input id="school" name="school" autocomplete="organization" maxlength="200" required value="${escapeHtml(teacherValues.school ?? '')}">
+<label for="work-email">School email</label>
+<input id="work-email" name="work_email" type="email" autocomplete="section-school work email" required maxlength="254" value="${escapeHtml(teacherValues.work_email ?? '')}">
+<label for="email">Personal email for sign-in (optional)</label>
+<input id="email" name="email" type="email" autocomplete="section-signin home email" maxlength="254" aria-describedby="teacher-email-note" value="${escapeHtml(teacherValues.personalEmail ?? '')}">
+<small id="teacher-email-note">Use a personal address if your school filters verification emails. Leave this blank to verify and sign in with your school email.</small>` : `
+<label for="email">${kind === 'personal' ? 'Email address' : 'Recovery email'}</label>
+<input id="email" name="email" type="email" autocomplete="email" required maxlength="254"${options.student ? ' aria-describedby="email-note"' : ''}>`}
 ${teacher ? `<label for="directory">Staff directory link (optional)</label>
 <input id="directory" name="directory" type="url" maxlength="500" value="${escapeHtml(teacherValues.directory ?? '')}">` : ''}
 ${options.student ? '<small id="email-note">Use a personal email address, not your school one. School email does not accept messages from us, so a school address could not receive the message that confirms your account or helps you recover it. An account that is never confirmed is removed after about two weeks.</small>' : ''}

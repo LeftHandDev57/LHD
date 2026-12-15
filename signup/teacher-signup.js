@@ -8,7 +8,10 @@ export function teacherSignupEnabled(env) {
 }
 
 export function teacherSignupFields(fields) {
-  return Object.fromEntries(['name', 'school', 'directory'].map(name => [name, (fields.get(name) ?? '').trim()]));
+  return {
+    ...Object.fromEntries(['name', 'school', 'directory'].map(name => [name, (fields.get(name) ?? '').trim()])),
+    work_email: (fields.get('work_email') ?? fields.get('email') ?? '').trim().toLowerCase(),
+  };
 }
 
 export function validTeacherSignupFields({ name, school, directory }) {
@@ -26,11 +29,11 @@ export async function completeTeacherSignup(env, signup) {
   if (!teacherSignupEnabled(env)) throw new Error('Teacher signup is unavailable');
   const secret = env.MYOPENSTEM_TEACHER_SIGNUP_KEY;
   if (!signup.teacher_submitted_at) {
-    const details = JSON.parse(signup.teacher_request);
+    const { name, school, directory, work_email } = JSON.parse(signup.teacher_request);
     const result = await fetch(myOpenStemOrigin + '/teacher-signup-callback.php', {
       method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(12000),
       headers: { Authorization: 'Bearer ' + secret, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ ...details, subject: signup.rauthy_id, email: signup.recovery_email }),
+      body: JSON.stringify({ name, school, directory, subject: signup.rauthy_id, email: work_email ?? signup.recovery_email }),
     });
     if (result.status !== 204) {
       console.warn('MyOpenSTEM teacher signup callback rejected', result.status, result.headers.get('cf-mitigated') === 'challenge');

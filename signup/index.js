@@ -80,9 +80,12 @@ async function sendVerification(env, request, fields) {
   const options = signupOptions(env, fields);
   const kind = options?.kind ?? 'branded';
   const name = (fields.get('name') ?? '').trim().toLowerCase();
-  const email = (fields.get('email') ?? '').trim().toLowerCase();
+  const enteredEmail = (fields.get('email') ?? '').trim().toLowerCase();
   const teacher = options?.teacher ? teacherSignupFields(fields) : null;
-  if (teacher) options.teacherValues = { ...teacher, email };
+  // Forms opened before the school email field was added used email for both purposes.
+  const personalEmail = teacher && fields.has('work_email') ? enteredEmail : '';
+  const email = teacher ? (personalEmail || teacher.work_email) : enteredEmail;
+  if (teacher) options.teacherValues = { ...teacher, personalEmail };
   const oneEmail = Boolean(options && env.LHD_ONE_EMAIL_SIGNUP === '1' &&
     (!env.LHD_ONE_EMAIL_CANARY_EMAILS || env.LHD_ONE_EMAIL_CANARY_EMAILS.split(',').includes(email)));
   if (options?.pilot && email !== env.FIRST_PARTY_CANARY_EMAIL) {
@@ -96,8 +99,11 @@ async function sendVerification(env, request, fields) {
   if (kind === 'branded' && (name.length < 3 || name.length > 30 || !namePattern.test(name) || reserved.has(name))) {
     return signupPage('Enter an available name with 3–30 letters, digits, periods or hyphens.', options);
   }
+  if (teacher && !validSignupEmail(teacher.work_email)) {
+    return signupPage('Enter your school email address.', options);
+  }
   if (!validSignupEmail(email)) {
-    return signupPage(teacher ? 'Enter your work email address.' : 'Enter an email address you already own outside lefthanddev.com.', options);
+    return signupPage(teacher ? 'Enter a valid personal email address for sign-in.' : 'Enter an email address you already own outside lefthanddev.com.', options);
   }
   if (teacher && !validTeacherSignupFields(teacher)) {
     return signupPage('Enter your name and school or college. If you include a staff directory link, use an HTTPS address.', options);
