@@ -532,7 +532,9 @@ test('teacher signup verifies the personal address and sends the school address 
   assert.equal((await app.post('/signup', { ...formFields, work_email: '' })).status, 400);
   assert.equal((await app.post('/signup', { ...formFields, email: 'invalid' })).status, 400);
   assert.equal(app.email.length, 0);
-  assert.equal((await app.post('/signup', formFields)).status, 200);
+  const checkInbox = await app.post('/signup', formFields);
+  assert.equal(checkInbox.status, 200);
+  assert.match(await checkInbox.text(), /check your Junk or Spam folder for a message from auth@lefthanddev\.com/);
   assert.equal(app.email.length, 1);
   assert.equal(app.email[0].to, email);
   const code = app.code();
