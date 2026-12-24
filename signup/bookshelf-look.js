@@ -22,6 +22,27 @@ const mark = '<svg viewBox="0 0 64 64" width="30" height="30" aria-hidden="true"
 export const bookshelfHeader = links => `<header><a class="brand" href="${bookshelfOrigin}/">${mark}<span>bookSHelf</span></a>${typeof links === 'string' ? links : links
   ? `<nav aria-label="Account"><a href="${bookshelfOrigin}/auth/login">Sign in</a></nav>` : ''}</header>`;
 
+// The mark of a passkey: a person and a key.
+export const passkeyMark = '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false" fill="currentColor"><circle cx="9.5" cy="7" r="4"/><path d="M2 19.5C2 15.6 5 13 9.5 13c1.3 0 2.5.2 3.5.6a5 5 0 0 0 1.5 4.9v1z"/><path d="M18 11a3.5 3.5 0 0 0-1.4 6.7v3.8l1.6 1.5 2.3-2.3-1.3-1.3 1.3-1.3-1.1-1.1A3.5 3.5 0 0 0 18 11zm0 2a1.1 1.1 0 1 1 0 2.2 1.1 1.1 0 0 1 0-2.2z"/></svg>';
+
+// Added to the end of /signin/app.js for this look only: the password can be read before it is sent. The button is made here because
+// it does nothing without a script, and because the sign-in script takes the form's first button for its own.
+export const revealScript = `
+{
+  const field = document.querySelector('#password');
+  const show = Object.assign(document.createElement('button'), {type: 'button', className: 'reveal', textContent: 'Show'});
+  const set = open => {
+    field.type = open ? 'text' : 'password';
+    show.textContent = open ? 'Hide' : 'Show';
+    show.setAttribute('aria-label', open ? 'Hide password' : 'Show password');
+  };
+  set(false);
+  show.addEventListener('click', () => { set(field.type === 'password'); field.focus(); });
+  field.form.addEventListener('submit', () => set(false));
+  field.after(show);
+}
+`;
+
 export const bookshelfCss = `
 .bookshelf{--paper:#f5f4ed;--card:#fffefa;--ink:#141413;--accent:#3d5a80;--soft:#5f5e58;--rule:#d1cfc5;--line:#8b8778;--on:#faf9f5;--grid:#d1cfc5}
 @media(prefers-color-scheme:dark){.bookshelf{--paper:#1a1a18;--card:#23221f;--ink:#ece7d9;--accent:#89a9c8;--soft:#c4bfb1;--rule:#45433c;--line:#8a8678;--on:#15191e;--grid:#45433c}}
@@ -43,7 +64,12 @@ export const bookshelfCss = `
 .bookshelf button:disabled{opacity:.7}
 .bookshelf button.provider,.bookshelf button.plain{display:flex;align-items:center;justify-content:center;gap:.65rem;margin:0;border:1px solid var(--line);background:var(--card);color:var(--ink)}
 .bookshelf button.quiet{background:none;color:var(--accent)}
-.bookshelf .other{display:grid;gap:10px;margin:1.25rem 0 0;padding-top:1.25rem;border-top:1px solid var(--rule)}
+.bookshelf .secret{position:relative}
+.bookshelf .secret input{padding-right:5rem}
+.bookshelf button.reveal{position:absolute;inset:3px 3px 3px auto;width:auto;min-width:64px;min-height:44px;margin:0;padding:0 14px;background:none;color:var(--accent);font-weight:600;text-decoration:underline;text-underline-offset:3px}
+.bookshelf .other{display:grid;gap:10px;margin:1rem 0 0}
+.bookshelf .other .or{display:flex;align-items:center;gap:14px;color:var(--soft)}
+.bookshelf .or::before,.bookshelf .or::after{content:'';flex:1;border-top:1px solid var(--rule)}
 .bookshelf .other p{margin:0}
 .bookshelf .forgot{margin:.4rem 0 0;text-align:center}
 .bookshelf .forgot a,.bookshelf .new a{display:inline-block;padding-block:10px}

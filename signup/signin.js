@@ -1,6 +1,6 @@
 import { escapeHtml, page } from './views.js';
 import { accountScript, accountView, signedOutView } from './account.js';
-import { bookshelfAccount, cameFromBookshelf } from './bookshelf-look.js';
+import { bookshelfAccount, bookshelfLook, cameFromBookshelf, passkeyMark, revealScript } from './bookshelf-look.js';
 import { destination, myOpenStemOrigin } from './destination.js';
 
 // Branded sign-in, account and sign-out pages for every LeftHandDev app. They are served on the
@@ -613,12 +613,12 @@ ${bookshelfAccount}
 <label for="email">Email address</label>
 <input id="email" name="email" type="email" autocomplete="username webauthn" maxlength="254" required autofocus>
 <label for="password">Password</label>
-<input id="password" name="password" type="password" autocomplete="current-password" maxlength="256">
+<div class="secret"><input id="password" name="password" type="password" autocomplete="current-password" maxlength="256"></div>
 <button disabled>Sign in</button></form>
 <p id="signin-status" role="status" aria-live="polite"></p>
 <p class="forgot"><a href="/signup/forgot?for=bookshelf">Forgot password?</a></p>
-<div class="other">
-${googleBlock(env)}<p><button id="passkey" type="button" class="plain" disabled>Sign in with a passkey</button></p>
+<div class="other"><p class="or">or</p>
+${googleBlock(env)}<p><button id="passkey" type="button" class="plain" disabled>${passkeyMark}<span>Sign in with a passkey</span></button></p>
 </div>`;
 
 const view = (env, signupReturn, look = '') => withConnect(page('Sign in', `
@@ -651,7 +651,7 @@ ${googleBlock(env)}<p id="signin-status" role="status" aria-live="polite"></p>
 <p id="terms-status" role="status" aria-live="polite" tabindex="-1"></p>
 </div>
 <noscript>Enable JavaScript to sign in.</noscript>
-<script src="/signin/app.js" defer></script>`, 200, look ? signupNav('/', 'bookshelf') : signupNav(signupReturn), { look }));
+<script src="/signin/app.js${look ? '?for=bookshelf' : ''}" defer></script>`, 200, look ? signupNav('/', 'bookshelf') : signupNav(signupReturn), { look }));
 
 const providerView = () => withConnect(page('Signing you in', `
 <p id="provider-status" role="status" aria-live="polite">Finishing your sign-in…</p>
@@ -725,7 +725,7 @@ export async function handleSignin(request, env, original) {
   const url = loginUrl(original, env);
   if (!url) return null;
   const { pathname } = url;
-  if (pathname === '/signin/app.js') return response(script, 200, 'text/javascript; charset=utf-8');
+  if (pathname === '/signin/app.js') return response(bookshelfLook(url.searchParams) ? script + revealScript : script, 200, 'text/javascript; charset=utf-8');
   if (pathname === '/signin/logout.js') return response(logoutScript, 200, 'text/javascript; charset=utf-8');
   if (pathname === '/signin/provider.js') return response(providerScript, 200, 'text/javascript; charset=utf-8');
   if (pathname === '/account') return accountView();

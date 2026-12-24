@@ -27,6 +27,12 @@ test('sign-in from bookSHelf has its look, and every part the script needs', asy
   assert.match(dressed, /href="\/signup\/forgot\?for=bookshelf"/);
   assert.match(dressed, /LeftHandDev/, 'it says whose account it is');
   assert.doesNotMatch(dressed, / style=|<style/, 'the policy allows no styles in the page');
+  assert.match(dressed, /<script src="\/signin\/app\.js\?for=bookshelf" defer>/);
+  assert.match(plain, /<script src="\/signin\/app\.js" defer>/);
+  const [own, shared] = await Promise.all(['/signin/app.js?for=bookshelf', '/signin/app.js'].map(async path => (await get(path)).text()));
+  assert.ok(own.startsWith(shared), 'the same sign-in script, with the password button after it');
+  assert.match(own.slice(shared.length), /Show password/);
+  assert.doesNotMatch(shared, /Show password/);
 });
 
 test('nobody else sees it', async () => {
