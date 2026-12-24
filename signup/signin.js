@@ -1,5 +1,6 @@
 import { escapeHtml, page } from './views.js';
 import { accountScript, accountView, signedOutView } from './account.js';
+import { bookshelfAccount, cameFromBookshelf } from './bookshelf-look.js';
 import { destination, myOpenStemOrigin } from './destination.js';
 
 // Branded sign-in, account and sign-out pages for every LeftHandDev app. They are served on the
@@ -597,22 +598,37 @@ const googleBlock = env => googleProviderId(env)
 const isMyOpenStem = query => query.get('client_id') === 'myopenstem' &&
   query.get('redirect_uri') === myOpenStemOrigin + '/lefthanddevcallback.php';
 
-function signupNav(path) {
+function signupNav(path, source = 'myopenstem') {
   const url = new URL('https://lefthanddev.com/signup/');
   if (path !== null) {
-    url.search = new URLSearchParams({ source: 'myopenstem', return: path });
+    url.search = new URLSearchParams({ source, return: path });
   }
   return `<nav aria-label="Account"><a href="${escapeHtml(url.href)}">Create an account</a></nav>`;
 }
 
-const view = (env, signupReturn) => withConnect(page('Sign in', `
+// The same boxes and buttons, with the same ids, in the order a bookSHelf reader needs them.
+const bookshelfForm = env => `
+${bookshelfAccount}
+<form id="signin" method="post" action="javascript:void(0)">
+<label for="email">Email address</label>
+<input id="email" name="email" type="email" autocomplete="username webauthn" maxlength="254" required autofocus>
+<label for="password">Password</label>
+<input id="password" name="password" type="password" autocomplete="current-password" maxlength="256">
+<button disabled>Sign in</button></form>
+<p id="signin-status" role="status" aria-live="polite"></p>
+<p class="forgot"><a href="/signup/forgot?for=bookshelf">Forgot password?</a></p>
+<div class="other">
+${googleBlock(env)}<p><button id="passkey" type="button" class="plain" disabled>Sign in with a passkey</button></p>
+</div>`;
+
+const view = (env, signupReturn, look = '') => withConnect(page('Sign in', `
 <p id="signin-continue" role="status" hidden>Signing you in… <a href="/account">Use a different account</a></p>
 <div id="signin-consent" hidden>
 <p id="consent-text">Continue with your signed-in account?</p>
 <p><button id="consent-continue" type="button">Continue</button></p>
 <p><a id="consent-other" href="/account">Use a different account</a></p>
 </div>
-<div id="signin-ui" class="checking">
+<div id="signin-ui" class="checking">${look ? bookshelfForm(env) : `
 <p>${signupReturn ? 'Use your LeftHandDev account to continue to MyOpenSTEM.' : 'Use your LeftHandDev account. One sign-in works across every app.'}</p>
 <form id="signin" method="post" action="javascript:void(0)">
 <label for="email">Email address</label>
@@ -623,7 +639,7 @@ const view = (env, signupReturn) => withConnect(page('Sign in', `
 <button disabled>Sign in</button></form>
 <p><button id="passkey" type="button" class="quiet" disabled>Sign in with a passkey</button></p>
 ${googleBlock(env)}<p id="signin-status" role="status" aria-live="polite"></p>
-<p><a href="/signup/forgot">Forgot password?</a></p>
+<p><a href="/signup/forgot">Forgot password?</a></p>`}
 </div>
 <div id="terms-step" hidden>
 <h2>One more step</h2>
@@ -635,7 +651,7 @@ ${googleBlock(env)}<p id="signin-status" role="status" aria-live="polite"></p>
 <p id="terms-status" role="status" aria-live="polite" tabindex="-1"></p>
 </div>
 <noscript>Enable JavaScript to sign in.</noscript>
-<script src="/signin/app.js" defer></script>`, 200, signupNav(signupReturn)));
+<script src="/signin/app.js" defer></script>`, 200, look ? signupNav('/', 'bookshelf') : signupNav(signupReturn), { look }));
 
 const providerView = () => withConnect(page('Signing you in', `
 <p id="provider-status" role="status" aria-live="polite">Finishing your sign-in…</p>
@@ -722,7 +738,7 @@ export async function handleSignin(request, env, original) {
     const query = url.searchParams;
     if (!query.get('client_id') || !query.get('redirect_uri')) return unavailable();
     const signupReturn = isMyOpenStem(query) ? destination('myopenstem', query.get('lhd_signup_return')).path : null;
-    return view(env, signupReturn);
+    return view(env, signupReturn, cameFromBookshelf(query.get('redirect_uri')) ? 'bookshelf' : '');
   }
   return null;
 }

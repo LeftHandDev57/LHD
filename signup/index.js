@@ -20,9 +20,9 @@ const signupPaused = (status = 200, source = '', env = {}) => page('Public signu
   '<p>Already have a LeftHandDev account? You can still sign in.</p>' + rashioSignupAlternative(source, env), status, true);
 const inviteRequired = () => page('Invitation required',
   '<p>Use the email address that received your LeftHandDev invitation.</p><p><a href="/signup">Back to signup</a></p>', 403, true);
-const verificationInbox = (message, teacher) => page('Check your inbox', `<p>${message}</p>` +
-  (teacher ? '<p>If you don’t see the verification email, check your Junk or Spam folder for a message from auth@lefthanddev.com.</p>' : ''));
-const inviteInbox = teacher => verificationInbox('If this email address has an invitation, you’ll receive a verification email.', teacher);
+const verificationInbox = (message, teacher, look = '') => page('Check your inbox', `<p>${message}</p>` +
+  (teacher ? '<p>If you don’t see the verification email, check your Junk or Spam folder for a message from auth@lefthanddev.com.</p>' : ''), 200, false, { look });
+const inviteInbox = (teacher, look) => verificationInbox('If this email address has an invitation, you’ll receive a verification email.', teacher, look);
 
 function signupMode(env) {
   const mode = env.LHD_PUBLIC_SIGNUP;
@@ -80,6 +80,7 @@ const addressOf = signup => signup.kind === 'personal' ? signup.recovery_email :
 async function sendVerification(env, request, fields) {
   const options = signupOptions(env, fields);
   const kind = options?.kind ?? 'branded';
+  const look = options?.source === 'bookshelf' ? 'bookshelf' : '';
   const name = (fields.get('name') ?? '').trim().toLowerCase();
   const enteredEmail = (fields.get('email') ?? '').trim().toLowerCase();
   const teacher = options?.teacher ? teacherSignupFields(fields) : null;
@@ -110,7 +111,7 @@ async function sendVerification(env, request, fields) {
     return signupPage('Enter your name and school or college. If you include a staff directory link, use an HTTPS address.', options);
   }
   if (signupMode(env) === 'invite' && !(await invited(env, email))) {
-    return inviteInbox(teacher);
+    return inviteInbox(teacher, look);
   }
   if (kind === 'branded' && brandedNeedsInvite(env) && !(await invited(env, email))) {
     return signupPage('A @lefthanddev.com address is by invitation. Sign up with an email you already own instead.', options);
@@ -152,8 +153,8 @@ async function sendVerification(env, request, fields) {
       WHERE recovery_email = ? AND verified_at IS NULL) < 3`)
     .bind(id, await sha256(code), signupName, email, now + lifetime, ...details, email).run();
   if (!inserted.meta.changes) {
-    if (signupMode(env) === 'invite') return inviteInbox(teacher);
-    return verificationInbox('Use the verification email already sent to this address.', teacher);
+    if (signupMode(env) === 'invite') return inviteInbox(teacher, look);
+    return verificationInbox('Use the verification email already sent to this address.', teacher, look);
   }
 
   try {
@@ -167,8 +168,8 @@ async function sendVerification(env, request, fields) {
     await env.SIGNUPS.prepare('DELETE FROM signups WHERE id = ? AND verified_at IS NULL').bind(id).run();
     return page('Email delivery failed', '<p>We couldn’t send the verification email. <a href="/signup">Try again</a>.</p>', 502);
   }
-  return signupMode(env) === 'invite' ? inviteInbox(teacher)
-    : verificationInbox('Open the verification email to continue creating your account.', teacher);
+  return signupMode(env) === 'invite' ? inviteInbox(teacher, look)
+    : verificationInbox('Open the verification email to continue creating your account.', teacher, look);
 }
 
 function finish(env, signup, code) {

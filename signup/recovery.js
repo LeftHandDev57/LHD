@@ -1,3 +1,4 @@
+import { bookshelfLook } from './bookshelf-look.js';
 import { readForm, sha256 } from './request.js';
 import { page } from './views.js';
 
@@ -68,7 +69,7 @@ export async function handleRecovery(request, env, url) {
 <button>Send reset link</button></form>
 <p id="recovery-status" role="status"></p>
 <noscript>Enable JavaScript to request a password reset link.</noscript>
-<script src="/signup/forgot.js" defer></script>`, 200, true);
+<script src="/signup/forgot.js" defer></script>`, 200, true, { look: bookshelfLook(url.searchParams) });
     const csp = view.headers.get('Content-Security-Policy');
     view.headers.set('Content-Security-Policy', csp + "; connect-src 'self'");
     return view;
