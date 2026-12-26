@@ -49,8 +49,8 @@ function setCookie(value, seconds) {
   return resetCookie + '=' + encodeURIComponent(value) + '; Secure; HttpOnly; SameSite=Lax; Path=/; Max-Age=' + seconds;
 }
 
-function firstPartyPage(title, body, status = 200, returnOrigin = null) {
-  const response = page(title, body, status);
+function firstPartyPage(title, body, status = 200, returnOrigin = null, look = '') {
+  const response = page(title, body, status, false, { look });
   response.headers.set('Content-Security-Policy',
     `default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; font-src 'self'; form-action 'self'${returnOrigin ? ' ' + returnOrigin : ''}; base-uri 'none'; frame-ancestors 'none'`);
   return response;
@@ -71,7 +71,7 @@ ${hidden('action', 'reset-begin')}${hidden('user', '')}${hidden('token', '')}
 const expiredRecovery = () => firstPartyPage('Reset link unavailable',
   '<p>Use the most recent password reset email or <a href="/signup/forgot">request a new link</a>.</p>', 410);
 
-function credentialsPage(data, returnOrigin, message = '') {
+function credentialsPage(data, returnOrigin, message = '', look = '') {
   const minimum = Number.isInteger(data.policy?.length_min) ? data.policy.length_min : null;
   const reset = data.action === 'reset-password';
   return firstPartyPage(reset ? 'Choose a new password' : 'Set up your LeftHandDev account', `
@@ -88,7 +88,7 @@ ${minimum ? `<small>Use at least ${minimum} characters.</small>` : ''}
 </form>
 ${reset ? '' : '<button id="passkey" type="button" hidden>Set up a passkey</button>'}
 <p id="passkey-status" role="status"></p>
-<script src="/signup/setup.js" defer></script>`, message ? 400 : 200, returnOrigin);
+<script src="/signup/setup.js" defer></script>`, message ? 400 : 200, returnOrigin, look);
 }
 
 const script = `
@@ -319,6 +319,7 @@ async function setupPost(request, env) {
   const path = '/users/' + data.user;
   const back = continuation(env, signup);
   const returnOrigin = new URL(back.url).origin;
+  const look = signup.source === 'bookshelf' ? 'bookshelf' : '';
   // Keep the email proof available if account setup succeeds and sending the request needs a retry.
   data.teacherCode = teacherCode;
 
@@ -329,7 +330,7 @@ async function setupPost(request, env) {
     const cookie = response.headers.getSetCookie()
       .map(header => header.split(';', 1)[0]).find(pair => cookiePair.test(pair));
     if (!cookie || !context.csrf_token) return temporaryFailure();
-    const form = credentialsPage({ ...data, csrf: context.csrf_token, policy: context.password_policy }, returnOrigin);
+    const form = credentialsPage({ ...data, csrf: context.csrf_token, policy: context.password_policy }, returnOrigin, '', look);
     form.headers.append('Set-Cookie', setCookie(cookie, 20 * 60));
     return form;
   }
@@ -339,10 +340,10 @@ async function setupPost(request, env) {
   let result;
   if (data.action === 'password') {
     if (typeof data.password !== 'string' || !data.password || data.password.length > 256 || data.password !== data.confirm) {
-      return credentialsPage(data, returnOrigin, 'Enter matching passwords to continue.');
+      return credentialsPage(data, returnOrigin, 'Enter matching passwords to continue.', look);
     }
     result = await authRequest(env, path + '/reset', request, 'PUT', { ...proof, password: data.password }, data.csrf);
-    if (result.status === 400 || result.status === 406) return credentialsPage(data, returnOrigin, 'Choose a password that meets the account password requirements.');
+    if (result.status === 400 || result.status === 406) return credentialsPage(data, returnOrigin, 'Choose a password that meets the account password requirements.', look);
   } else if (data.action === 'passkey-start') {
     result = await authRequest(env, path + '/webauthn/register/start', request, 'POST',
       { ...proof, passkey_name: 'LeftHandDev passkey' }, data.csrf);

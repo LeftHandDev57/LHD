@@ -46,8 +46,8 @@ const setupBusy = () => firstPartyPage('Account setup is temporarily unavailable
 
 const setupDone = () => firstPartyPage('Account setup complete', '<p>Sign in to your LeftHandDev account.</p>');
 
-export function firstPartyPage(title, body, status = 200, returnOrigin = null) {
-  const response = page(title, body, status);
+export function firstPartyPage(title, body, status = 200, returnOrigin = null, look = '') {
+  const response = page(title, body, status, false, { look });
   response.headers.set('Content-Security-Policy',
     `default-src 'none'; style-src 'self'; script-src 'self'; connect-src 'self'; font-src 'self'; form-action 'self'${returnOrigin ? ' ' + returnOrigin : ''}; base-uri 'none'; frame-ancestors 'none'`);
   return response;
@@ -148,7 +148,7 @@ export async function withRetries(work, attempts = 3, pause = 150) {
 
 // ---- set-password page -----------------------------------------------------------------------------------
 
-export function passwordPage(code, policy, returnOrigin, message = '', action = 'student-password', path = setupPath) {
+export function passwordPage(code, policy, returnOrigin, message = '', action = 'student-password', path = setupPath, look = '') {
   const minimum = Number.isInteger(policy?.length_min) ? policy.length_min : null;
   return firstPartyPage('Set up your LeftHandDev account', `
 ${message ? `<p role="alert">${escapeHtml(message)}</p>` : ''}
@@ -160,7 +160,7 @@ ${minimum ? `<small>Use at least ${minimum} characters.</small>` : ''}
 <label for="confirm">Confirm password</label>
 <input id="confirm" name="confirm" type="password" autocomplete="new-password" maxlength="256" required>
 <button>Set password</button>
-</form>`, message ? 400 : 200, returnOrigin);
+</form>`, message ? 400 : 200, returnOrigin, look);
 }
 
 // The reset calls are Rauthy's public ones (a one-time token plus its cookie and csrf value), not the admin key.
@@ -195,6 +195,7 @@ async function setupPost(request, env, fields) {
   if (signup.completed_at) return setupDone();
   const back = continuation(env, signup);
   const returnOrigin = new URL(back.url).origin;
+  const look = signup.source === 'bookshelf' ? 'bookshelf' : '';
   try {
     if (signup.repair_at) {
       await finishSetup(env, signup);
@@ -202,11 +203,11 @@ async function setupPost(request, env, fields) {
     }
     const context = await resetContext(env, signup);
     if (!context) return setupUnavailable();
-    if (fields.get('action') === 'verified-begin') return passwordPage(code, context.policy, returnOrigin);
+    if (fields.get('action') === 'verified-begin') return passwordPage(code, context.policy, returnOrigin, '', undefined, undefined, look);
 
     const password = fields.get('password');
     if (typeof password !== 'string' || !password || password.length > 256 || password !== fields.get('confirm')) {
-      return passwordPage(code, context.policy, returnOrigin, 'Enter matching passwords to continue.');
+      return passwordPage(code, context.policy, returnOrigin, 'Enter matching passwords to continue.', undefined, undefined, look);
     }
     // Disabled first: from here until the final update nobody can sign in, so no token can say "verified".
     await withRetries(() => rewriteUser(env, signup.rauthy_id, { verified: false, enabled: false, clearExpiry: false, expectEmail: signup.recovery_email }));
@@ -217,7 +218,7 @@ async function setupPost(request, env, fields) {
     if (!result.ok) {
       await env.SIGNUPS.prepare('UPDATE signups SET repair_at = NULL WHERE id = ? AND completed_at IS NULL').bind(signup.id).run().catch(() => {});
       if (result.status === 400 || result.status === 406) {
-        return passwordPage(code, context.policy, returnOrigin, 'Choose a password that meets the account password requirements.');
+        return passwordPage(code, context.policy, returnOrigin, 'Choose a password that meets the account password requirements.', undefined, undefined, look);
       }
       return result.status >= 500 ? setupBusy() : setupUnavailable();
     }

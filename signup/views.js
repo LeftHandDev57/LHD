@@ -1,4 +1,5 @@
 import { teacherSignin } from './teacher-signup.js';
+import { bookshelfAccount, bookshelfCss, bookshelfHeader } from './bookshelf-look.js';
 
 const css = `
 @font-face{font-family:Bricolage;src:url(/fonts/bricolage-latin.woff2) format("woff2");font-weight:200 800;font-display:swap}
@@ -41,15 +42,17 @@ ul.apps li span{color:var(--soft);font-size:.9rem;text-align:right}
 @media(prefers-color-scheme:dark){[data-state=error]{color:#ff8a80}}
 `;
 
-export function page(title, body, status = 200, accountLinks = false, { turnstile = false } = {}) {
+// look: 'bookshelf' for a visitor who came from bookSHelf (bookshelf-look.js). Every other visitor gets the same bytes as before.
+export function page(title, body, status = 200, accountLinks = false, { turnstile = false, look = '' } = {}) {
+  const dressed = look === 'bookshelf';
   return new Response(`<!doctype html>
-<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<html lang="en"${dressed ? ' class="bookshelf"' : ''}><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${title} | Left Hand Dev</title><link rel="icon" href="/favicon.svg"><link rel="stylesheet" href="/signup/style.css">
-<header><a href="/">Left Hand Dev</a>${typeof accountLinks === 'string'
+${dressed ? bookshelfHeader(accountLinks) : `<header><a href="/">Left Hand Dev</a>${typeof accountLinks === 'string'
   ? accountLinks
   : accountLinks
   ? '<nav aria-label="Account"><a href="/signup/sign-in">Sign in</a><a href="/signup/forgot">Forgot password?</a></nav>'
-  : '<a href="https://login.lefthanddev.com/auth/v1/account">Sign in</a>'}</header>
+  : '<a href="https://login.lefthanddev.com/auth/v1/account">Sign in</a>'}</header>`}
 <main><section><h1>${title}</h1>${body}</section></main></html>`, {
     status,
     headers: {
@@ -89,8 +92,9 @@ export function signupPage(error = '', options = null) {
     const { source, path, kind, pilot, teacher, teacherValues = {} } = options;
     const alternate = kind === 'personal' ? 'branded' : 'personal';
     const alternateUrl = '/signup/?' + new URLSearchParams({ source, return: path, kind: alternate, ...(pilot ? { pilot: '1' } : {}) });
-    const response = page(teacher ? 'Request teacher access' : 'Create a LeftHandDev account', `
-${teacher ? '<p>Enter your school details to request teacher access to MyOpenSTEM.</p>' : '<p>Use one account across LeftHandDev apps.</p>'}
+    const look = source === 'bookshelf' ? 'bookshelf' : '';
+    const response = page(teacher ? 'Request teacher access' : look ? 'Create an account' : 'Create a LeftHandDev account', `
+${teacher ? '<p>Enter your school details to request teacher access to MyOpenSTEM.</p>' : look ? bookshelfAccount : '<p>Use one account across LeftHandDev apps.</p>'}
 ${options.inviteOnly ? '<p>Signup is by invitation. Enter the email address your invitation was sent to.</p>' : ''}
 ${teacher || options.student || (kind === 'personal' && options.brandedByInvitation) ? '' : `<p><a href="${escapeHtml(alternateUrl)}">${kind === 'personal' ? 'Choose a @lefthanddev.com address' : 'Sign up with an email you already own'}</a></p>`}
 ${error ? `<p role="alert">${escapeHtml(error)}</p>` : ''}
@@ -119,10 +123,10 @@ ${options.student ? '<small id="email-note">Use a personal email address, not yo
 <label class="check" for="age13"><input id="age13" name="age13" type="checkbox" value="1" required><span>I&#8217;m 13 or older.${teacher ? '' : ' Younger students join through their teacher with a class code.'}</span></label>
 ${options.turnstileSiteKey ? `<div class="cf-turnstile" data-sitekey="${escapeHtml(options.turnstileSiteKey)}" data-theme="auto"></div>
 <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>` : ''}
-${options.student ? '<small>You’ll choose your password on the next screen. We’ll email this address a link to confirm it later by choosing a new password; you can sign in before then. Accounts that are never confirmed are removed after 14 days.</small>' : ''}
+${options.student && look ? '<small>You’ll choose your password on the next screen. Later we email you a link to confirm this address by choosing a new password; you can sign in before then.</small>' : options.student ? '<small>You’ll choose your password on the next screen. We’ll email this address a link to confirm it later by choosing a new password; you can sign in before then. Accounts that are never confirmed are removed after 14 days.</small>' : ''}
 <button>${options.student ? 'Create account' : 'Send verification email'}</button></form>
 ${teacher ? `<p><a href="${teacherSignin}">Sign in if you already have a LeftHandDev account</a></p>` : ''}
-${rashioSignupAlternative(source, options)}`, error ? 400 : 200, true, { turnstile: Boolean(options.turnstileSiteKey) });
+${rashioSignupAlternative(source, options)}`, error ? 400 : 200, true, { turnstile: Boolean(options.turnstileSiteKey), look });
     // After the form, the browser goes straight to the set-password page on the login host.
     if (options.student && options.setupOrigin) {
       response.headers.set('Content-Security-Policy',
@@ -153,7 +157,7 @@ ${error ? `<p role="alert">${error}</p>` : ''}
 <button>Confirm and create account</button></form>
 <script src="/signup/verify.js" defer></script>`, status);
 
-export const style = () => new Response(css, { headers: { 'Content-Type': 'text/css; charset=utf-8' } });
+export const style = () => new Response(css + bookshelfCss, { headers: { 'Content-Type': 'text/css; charset=utf-8' } });
 export const verifyScript = () => new Response(`
 const code = location.hash.slice(1);
 if (/^[a-f0-9]{64}$/.test(code)) {
