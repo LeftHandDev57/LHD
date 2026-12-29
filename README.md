@@ -10,7 +10,7 @@ The front page is static and has no build step. The account signup runs in a sep
 
 | Path | What it is |
 |---|---|
-| `index.html` | The entire page: markup, CSS and the small scripts for the theme toggle, filters and scroll reveals. |
+| `index.html` | The home page markup, CSS and small scripts for the theme toggle, project search, filters and scroll reveals. |
 | `fonts/` | Self-hosted WOFF2 files (Bricolage Grotesque, Caveat, JetBrains Mono). |
 | `switcher/` | The [app switcher](switcher/README.md): `v1.js`, which every app embeds, plus a demo page and tests. |
 | `img/` | WebP screenshots for the project cards. |
@@ -53,15 +53,23 @@ python3 -m http.server 8741
 
 Then open <http://localhost:8741>.
 
+To check the home page directory in Chromium, run `node ops/home-directory.browser.mjs`.
+It uses local fixtures and needs `playwright-core` with its Chromium browser installed.
+If the package is elsewhere, set `PLAYWRIGHT_CORE` to an absolute directory from which
+Node can resolve `playwright-core`.
+
 ## Add or change a project
 
-Each project is an `<article class="prob">` in `index.html`. Copy a neighbouring one, then:
+Search reads each project's name and description from its `h3` and `p` in `index.html`.
+An optional `data-search` on the card or Loose-leaf entry adds common terms missing from
+that text, such as "stats" for "statistics".
+For a project card, copy a neighbouring `<article class="prob">`, then:
 
 1. Set `data-cat` to `class`, `make` or `lab`. The filter buttons use it.
 2. Number it in `<span class="n">`. The numbers run in one sequence from the problem set into the
    "Loose-leaf" list below it, so adding a card means renumbering every card after it.
-3. Update the project count in two places: the hero button ("Browse the N projects") and the
-   "All N" filter button.
+3. Update the project count in the hero link ("Browse the N projects") and the Open Graph
+   description. The filter counts come from the page. Check the expected counts in the browser test.
 4. Link the live site and the source repo in the card's `links` line.
 
 A card with a screenshot uses an `<img>` from `img/` (WebP, with `width` and `height` set). A card
