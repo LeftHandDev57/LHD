@@ -7,7 +7,7 @@
   <meta name="description" content="Left Hand Dev makes browser-based education apps for math, statistics and computer science classes: open textbooks, a statistics calculator, test builders and a JavaScript classroom, written by a teacher for teachers and students.">
   <meta name="color-scheme" content="light dark">
   <meta property="og:title" content="Left Hand Dev: classroom apps for math, statistics and computer science">
-  <meta property="og:description" content="Twenty-one problems, solved with the other hand. Classroom tools for math, statistics and CS, and a few things for the shop.">
+  <meta property="og:description" content="Twenty-four problems, solved with the other hand. Classroom tools for math, statistics and CS, and a few things for the shop.">
   <meta property="og:type" content="website">
   <!-- canonical:start -->
   <link rel="canonical" href="https://lefthanddev.com/">
@@ -265,7 +265,27 @@
     .ph { margin: 0 0 2.5rem; }
     .ph .sec-sub { margin-bottom: 1.25rem; }
     
-    @media (max-width: 759px) { .ph .filters { display: grid; grid-template-columns: 1fr 1fr; } .ph .filters button { text-align: center; } }
+    #problems [hidden] { display: none; }
+    .finder { max-width: 36rem; }
+    .finder label { font-weight: 650; }
+    .search-line { display: flex; gap: 1rem; margin: 0.35rem 0 0.85rem; }
+    .search-line input {
+      flex: 1; min-width: 0; padding: 0.6rem 0.8rem; font: inherit; color: var(--ink);
+      background: var(--card); border: 1.5px solid var(--ink); border-radius: 3px;
+    }
+    .search-line input::placeholder { color: var(--ink-soft); }
+    .search-line button {
+      padding: 0 0.3rem; border: 0; background: none; color: var(--red); font: 600 0.95rem var(--mono);
+      text-decoration: underline; text-underline-offset: 4px; cursor: pointer;
+    }
+    .search-line button:disabled { color: var(--ink-soft); text-decoration: none; cursor: default; }
+    .finder [role="status"] { margin: 0.85rem 0 0; color: var(--ink-soft); font: 0.9rem/1.5 var(--mono); }
+    @media (max-width: 759px) {
+      .ph .filters { display: grid; grid-template-columns: 1fr 1fr; }
+      .ph .filters button { min-height: 44px; padding-inline: 0.4rem; }
+      .problems[hidden] + .loose-intro .note { display: none; }
+      .problems[hidden] + .loose-intro .sec-sub { margin-bottom: 1rem; }
+    }
     .filters { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0; font-family: var(--mono); font-size: 0.85rem; }
     .filters button {
       font: inherit; color: var(--ink); background: transparent; border: 1.5px solid var(--ink); border-radius: 999px;
@@ -311,7 +331,6 @@
       .prob.s3 p { max-width: none; font-size: 1.08rem; }
     }
     @media (max-width: 759px) { .prob.s3 { border-top: 1px dashed color-mix(in srgb, var(--ink) 35%, transparent); padding-top: 2rem; } .prob .print { margin-inline: 6px; order: 9; margin-top: 1.7rem; } .spec-body { aspect-ratio: auto; min-height: 9rem; }  .prob .print img { aspect-ratio: var(--ar, 16 / 10); object-position: var(--pos, center top); } }
-    .prob[hidden] { display: none; }
     .prob .print { position: relative; rotate: var(--tilt, -1deg); margin-bottom: 0.5rem; padding-bottom: 0; }
     .prob .print.wide img { aspect-ratio: 1280 / 420; }
     .strip { --red: #4e2a84; --ink-soft: #46524b; display: flex; align-items: center; justify-content: space-between; gap: 1rem; min-height: 46px; padding: 4px 4px 2px; }
@@ -346,12 +365,10 @@
 
     /* Loose-leaf: source-only work, set as an index */
     .looseleaf { border-top: 2px solid var(--ink); margin: 0 0 2.25rem; padding: 0; list-style: none; }
-    .ll-group[hidden] { display: none; }
     .ll-group:last-of-type .looseleaf { margin-bottom: 2.5rem; }
     .grp { margin: 0 0 0.6rem; font-family: var(--sans); font-size: 1.25rem; font-weight: 750; font-stretch: 90%; letter-spacing: -0.01em; color: var(--ink); line-height: 1.1; }
     .grp::before { content: ""; display: inline-block; width: 0.7em; height: 0.7em; margin-right: 0.5em; background: var(--red); vertical-align: -0.05em; }
     .looseleaf li { display: grid; align-items: baseline; grid-template-columns: 1.6rem 1fr; gap: 0 0.5rem; padding: 1.15rem 0; border-bottom: 1px dashed color-mix(in srgb, var(--ink) 40%, transparent); }
-    .looseleaf li[hidden] { display: none; }
     @media (min-width: 760px) { .looseleaf li { grid-template-columns: 2.4rem 15rem minmax(0, 36rem); column-gap: 1.75rem; align-items: baseline; } }
     .looseleaf .n { font-family: var(--mono); color: var(--ink-soft); font-size: 0.9rem; }
     .looseleaf h3 { margin: 0; font-size: 1.4rem; letter-spacing: -0.01em; font-weight: 700; font-stretch: 100%; }
@@ -443,14 +460,14 @@
     #pencil { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 40; pointer-events: none; }
 
     /* Written in as you scroll */
-    .reveal { opacity: 0; transform: translateY(18px); transition: opacity .7s cubic-bezier(.16,1,.3,1), transform .7s cubic-bezier(.16,1,.3,1); }
+    :where(.revealing) .reveal { opacity: 0; transform: translateY(18px); transition: opacity .7s cubic-bezier(.16,1,.3,1), transform .7s cubic-bezier(.16,1,.3,1); }
     .reveal.in { opacity: 1; transform: none; }
 
     @media (prefers-reduced-motion: reduce) {
       html { scroll-behavior: auto; }
       .circled path { animation: none; stroke-dashoffset: 0; }
       .reveal { opacity: 1; transform: none; transition: none; }
-      .print, .btn, .prob h3 a { transition: none; }
+      .print, .btn, .prob h3 a, .filters button { transition: none; }
       #pencil { display: none; }
     }
   </style>
@@ -524,16 +541,23 @@
       </section>
 
       <section id="problems" aria-labelledby="problems-title">
-        <div class="ph"><div>
-        <div class="sec-title"><h2 id="problems-title">The problem set</h2><span class="note" style="font-size:1.6rem" aria-hidden="true">due: whenever it's ready</span></div>
-        <p class="sec-sub">Each one started as a real problem in a real room: a stats class, a CS lab, a weld shop. Most open in the browser with no account and nothing to install.</p>
-        </div>
-        <div class="filters" role="group" aria-label="Filter problems">
-          <button type="button" aria-pressed="true" data-filter="all">All 24</button>
-          <button type="button" aria-pressed="false" data-filter="class">The classroom</button>
-          <button type="button" aria-pressed="false" data-filter="make">Math &amp; making</button>
-          <button type="button" aria-pressed="false" data-filter="lab">Home lab</button>
-        </div>
+        <div class="ph">
+          <div class="sec-title"><h2 id="problems-title">The problem set</h2><span class="note" style="font-size:1.6rem" aria-hidden="true">due: whenever it's ready</span></div>
+          <p class="sec-sub">Each one started as a real problem in a real room: a stats class, a CS lab, a weld shop. Most open in the browser with no account and nothing to install.</p>
+          <div class="finder" role="search" aria-label="Projects" hidden>
+            <label for="project-search">Search by name or task</label>
+            <div class="search-line">
+              <input type="search" id="project-search" placeholder="Try “print tests”" autocomplete="off">
+              <button type="button" id="project-reset">Reset</button>
+            </div>
+            <div class="filters" role="group" aria-label="Filter problems">
+              <button type="button" aria-pressed="true" data-filter="all">All</button>
+              <button type="button" aria-pressed="false" data-filter="class">The classroom</button>
+              <button type="button" aria-pressed="false" data-filter="make">Math &amp; making</button>
+              <button type="button" aria-pressed="false" data-filter="lab">Home lab</button>
+            </div>
+            <p role="status" aria-atomic="true"></p>
+          </div>
         </div>
 
         <div class="problems">
@@ -666,8 +690,10 @@
           </article>
         </div>
 
-        <div class="sec-title"><h2 id="loose-title">Loose-leaf</h2><span class="note" style="font-size:1.5rem" aria-hidden="true">source only. the work is shown.</span></div>
-        <p class="sec-sub">Source on GitHub, ready to clone. Several open straight from a single HTML file. Each name opens its repository.</p>
+        <div class="loose-intro">
+          <div class="sec-title"><h2 id="loose-title">Loose-leaf</h2><span class="note" style="font-size:1.5rem" aria-hidden="true">source only. the work is shown.</span></div>
+          <p class="sec-sub">Source on GitHub, ready to clone. Several open straight from a single HTML file. Each name opens its repository.</p>
+        </div>
         <div class="ll-group" data-cat="class">
           <h3 class="grp">The classroom</h3>
           <ol class="looseleaf">
@@ -763,14 +789,91 @@
         if (!document.hidden) refreshAdminLink();
       });
 
-      // Filters: one choice at a time, applied to both the live set and the loose-leaf list.
-      const buttons = document.querySelectorAll('.filters button');
-      const items = document.querySelectorAll('[data-cat]');
-      buttons.forEach(b => b.addEventListener('click', () => {
-        buttons.forEach(x => x.setAttribute('aria-pressed', String(x === b)));
-        const f = b.dataset.filter;
-        items.forEach(el => { el.hidden = f !== 'all' && el.dataset.cat !== f; if (!el.hidden) el.classList.add('in'); });
+      // Only hide cards once scroll reveals are available.
+      const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
+      const cards = document.querySelector('.problems');
+      let observer;
+      if (!reduce && 'IntersectionObserver' in window) {
+        observer = new IntersectionObserver(entries => {
+          for (const entry of entries) {
+            if (!entry.isIntersecting) continue;
+            entry.target.classList.add('in');
+            observer.unobserve(entry.target);
+          }
+        }, { rootMargin: '0px 0px -8% 0px' });
+        cards.classList.add('revealing');
+        cards.querySelectorAll('.reveal').forEach(el => observer.observe(el));
+      }
+
+      // Keep the printed directory as the source of names, descriptions and categories.
+      const finder = document.querySelector('.finder');
+      const search = document.getElementById('project-search');
+      const reset = document.getElementById('project-reset');
+      const status = finder.querySelector('[role="status"]');
+      const buttons = finder.querySelectorAll('[data-filter]');
+      const allButton = finder.querySelector('[data-filter="all"]');
+      const looseIntro = document.querySelector('.loose-intro');
+      const groups = document.querySelectorAll('.ll-group');
+      function fold(text) {
+        return text.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '')
+          .replace(/[.'’]/g, '').replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+      }
+      const projects = Array.from(document.querySelectorAll('.prob, .looseleaf li'), el => {
+        const name = fold(el.querySelector('h3').textContent).replaceAll(' ', '');
+        const description = fold(el.querySelector('p').textContent);
+        return { el, category: el.closest('[data-cat]').dataset.cat, name, description };
+      });
+      let category = 'all';
+      function updateProjects() {
+        const terms = fold(search.value).split(' ').filter(Boolean);
+        // A complete name like O.G.R.E shouldn't pick up "progress" in another description.
+        const compact = terms.join('');
+        const isFullName = projects.some(project => project.name === compact);
+        if (terms.length || category !== 'all') {
+          observer?.disconnect();
+          cards.classList.remove('revealing');
+        }
+        let matches = 0, shown = 0;
+        for (const project of projects) {
+          const match = isFullName ? project.name.includes(compact)
+            : terms.every(term => project.name.includes(term) || project.description.includes(term));
+          if (match) matches++;
+          project.el.hidden = !match || (category !== 'all' && project.category !== category);
+          if (!project.el.hidden) shown++;
+        }
+        cards.hidden = !cards.querySelector('.prob:not([hidden])');
+        groups.forEach(group => { group.hidden = !group.querySelector('li:not([hidden])'); });
+        looseIntro.hidden = !document.querySelector('.ll-group:not([hidden])');
+        buttons.forEach(button => button.setAttribute('aria-pressed', String(button.dataset.filter === category)));
+        allButton.textContent = terms.length ? 'All' : 'All ' + projects.length;
+        reset.disabled = !search.value && category === 'all';
+        if (shown) {
+          status.textContent = 'Showing ' + shown + ' of ' + projects.length + ' projects';
+        } else if (matches) {
+          status.textContent = 'No matches in this category. Choose All to see ' + matches + (matches === 1 ? ' match.' : ' matches.');
+        } else {
+          status.textContent = 'No matching projects. Try a shorter name or a task like “print tests”.';
+        }
+      }
+      search.addEventListener('input', updateProjects);
+      search.addEventListener('keydown', event => {
+        if (event.key === 'Escape' && !event.isComposing) {
+          search.value = '';
+          updateProjects();
+        }
+      });
+      buttons.forEach(button => button.addEventListener('click', () => {
+        category = button.dataset.filter;
+        updateProjects();
       }));
+      reset.addEventListener('click', () => {
+        search.value = '';
+        category = 'all';
+        updateProjects();
+        search.focus();
+      });
+      updateProjects();
+      finder.hidden = false;
 
       // Light / dark toggle: remembers the choice; otherwise follows the system.
       const tb = document.getElementById('theme-toggle'), root = document.documentElement;
@@ -778,16 +881,6 @@
       paint();
       tb.addEventListener('click', () => { const t = root.dataset.theme === 'dark' ? 'light' : 'dark'; root.dataset.theme = t; try { localStorage.setItem('lhd-theme', t); } catch (e) {} paint(); });
       matchMedia('(prefers-color-scheme: dark)').addEventListener('change', e => { let saved = null; try { saved = localStorage.getItem('lhd-theme'); } catch (_) {} if (!saved) { root.dataset.theme = e.matches ? 'dark' : 'light'; paint(); } });
-
-      const reduce = matchMedia('(prefers-reduced-motion: reduce)').matches;
-
-      // Written in as you scroll.
-      const reveals = document.querySelectorAll('.reveal');
-      if (reduce || !('IntersectionObserver' in window)) reveals.forEach(el => el.classList.add('in'));
-      else {
-        const io = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { e.target.classList.add('in'); io.unobserve(e.target); } }), { rootMargin: '0px 0px -8% 0px' });
-        reveals.forEach(el => io.observe(el));
-      }
 
       // A graphite line trails the cursor and fades, like a pencil dragged by the wrong hand.
       if (reduce || !matchMedia('(pointer: fine)').matches) return;
