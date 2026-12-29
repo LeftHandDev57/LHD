@@ -561,7 +561,7 @@
         </div>
 
         <div class="problems">
-          <article class="prob feature reveal" data-cat="class">
+          <article class="prob feature reveal" data-cat="class" data-search="stats calculators">
             <figure class="print"><a class="card-link" href="https://rashio.app/" tabindex="-1" aria-hidden="true" title="Open rāSHio"></a><img src="img/rashio-app.webp" width="1280" height="800" loading="lazy" alt="rāSHio's preview app: a histogram and box plot of sample ages with min, quartiles, median and max."><figcaption class="strip"><span class="stamp live">Live</span><span class="note" aria-hidden="true">say it: ray-she-oh</span></figcaption></figure>
             <div class="head"><span class="n">1.</span><h3><a href="https://rashio.app/">rā<span class="sh">SH</span>io</a></h3></div>
             <p><strong class="lead">A statistics calculator for the intro course, built to replace the StatCrunch and TI-84 shuffle.</strong> A spreadsheet up front, then t-tests, ANOVA, chi-square and probability shading, and every chart redraws as the data changes. The data never leaves the student's machine.</p>
@@ -577,7 +577,7 @@
             <span class="links"><a class="go" href="https://oerbookshelf.app/">Open it &rarr;</a></span>
           </article>
 
-          <article class="prob feature reveal" data-cat="class">
+          <article class="prob feature reveal" data-cat="class" data-search="quiz quizzes make a test answer keys">
             <figure class="print"><a class="card-link" href="https://vershion.lefthanddev.com/" tabindex="-1" aria-hidden="true" title="Open verSHion"></a><img src="img/vershion-card.webp" width="1280" height="800" loading="lazy" alt="A printed linear equations quiz laid out by verSHion, with multiple choice, a graph question and a show-your-work line."><figcaption class="strip"><span class="stamp live">Live</span><span class="note" aria-hidden="true">version A, version B.</span></figcaption></figure>
             <div class="head"><span class="n">3.</span><h3><a href="https://vershion.lefthanddev.com/">ver<span class="sh">SH</span>ion</a></h3></div>
             <p><strong class="lead">Question banks in, printed tests out.</strong> Old PDFs, scans, screenshots and Word docs become clean exams with shuffled versions and an answer key.</p>
@@ -585,7 +585,7 @@
             <span class="links"><a class="go" href="https://vershion.lefthanddev.com/">Open it &rarr;</a><a href="https://github.com/shuff57/verSHion">Source</a></span>
           </article>
 
-          <article class="prob s3 reveal" data-cat="class">
+          <article class="prob s3 reveal" data-cat="class" data-search="computer science programming">
             <figure class="print spec"><a class="card-link" href="https://shcode.pages.dev/" tabindex="-1" aria-hidden="true" title="Open seSHion"></a><div class="spec-body sp-dark"><span class="sp-k">Chapter 1 &middot; JS fundamentals</span><ol class="sp-lessons"><li><b>1.1</b> Software Lifecycle</li><li><b>1.2</b> Variables and Data Types</li></ol></div><figcaption class="strip"><span class="stamp live">Live</span><span class="note" aria-hidden="true">the course I actually teach</span></figcaption></figure>
             <div class="head"><span class="n">4.</span><h3><a href="https://shcode.pages.dev/">se<span class="sh">SH</span>ion</a></h3></div>
             <p><strong class="lead">A JavaScript classroom platform.</strong> Lessons, an in-browser editor with live autograding, join codes and per-student progress for the teacher.</p>
@@ -665,7 +665,7 @@
             <span class="links"><a class="go" href="https://leaf.lefthanddev.com/">Open it &rarr;</a><a href="https://github.com/shuff57/LEAF">Source</a></span>
           </article>
 
-          <article class="prob s3 reveal" data-cat="make">
+          <article class="prob s3 reveal" data-cat="make" data-search="welding">
             <figure class="print spec"><a class="card-link" href="https://slagweld.pages.dev/" tabindex="-1" aria-hidden="true" title="Open SLAG"></a><div class="spec-body sp-dark"><span class="sp-k">Lincoln POWER MIG 210 MP &middot; MIG, mild steel</span><span class="sp-gauges"><span><b>33</b> of 100<em>wire speed</em></span><span><b>21.5</b> V<em>voltage</em></span><span><b>125</b> A<em>at the arc</em></span></span></div><figcaption class="strip"><span class="stamp draft">Draft</span><span class="note" aria-hidden="true">the knob says 1&ndash;10.</span></figcaption></figure>
             <div class="head"><span class="n">14.</span><h3><a href="https://slagweld.pages.dev/">SLAG</a></h3></div>
             <p><strong class="lead">Weld settings for the machine in front of you.</strong> Pick the process, metal and thickness, and it turns the chart's targets into the number you actually dial in.</p>
@@ -673,7 +673,7 @@
             <span class="links"><a class="go" href="https://slagweld.pages.dev/">Open it &rarr;</a><a href="https://github.com/shuff57/slag">Source</a></span>
           </article>
 
-          <article class="prob s3 reveal" data-cat="make">
+          <article class="prob s3 reveal" data-cat="make" data-search="welding">
             <figure class="print spec"><a class="card-link" href="https://11gauge.pages.dev/" tabindex="-1" aria-hidden="true" title="Open 11Gauge"></a><div class="spec-body sp-dark"><span class="sp-k">ready to analyze</span><span class="sp-q">Upload a photo or a short clip of the weld.</span><span class="sp-chips"><span>MIG</span><span>TIG</span><span>Stick</span><span>Flux Core</span></span></div><figcaption class="strip"><span class="stamp draft">Draft</span></figcaption></figure>
             <div class="head"><span class="n">15.</span><h3><a href="https://11gauge.pages.dev/">11Gauge</a></h3></div>
             <p><strong class="lead">Grades welds, not people.</strong> Upload a photo or a short clip, describe the joint and position, and get a written report back from a vision model.</p>
@@ -820,7 +820,7 @@
       }
       const projects = Array.from(document.querySelectorAll('.prob, .looseleaf li'), el => {
         const name = fold(el.querySelector('h3').textContent).replaceAll(' ', '');
-        const description = fold(el.querySelector('p').textContent);
+        const description = fold(el.querySelector('p').textContent + ' ' + (el.dataset.search || ''));
         return { el, category: el.closest('[data-cat]').dataset.cat, name, description };
       });
       let category = 'all';

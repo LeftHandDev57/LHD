@@ -1,5 +1,5 @@
-// node ops/home-directory.browser.mjs with playwright-core installed or PLAYWRIGHT_CORE
-// set as for switcher/test/browser.mjs. All requests are fulfilled here or blocked.
+// node ops/home-directory.browser.mjs with playwright-core and its Chromium installed.
+// All requests are fulfilled here or blocked.
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 const require = createRequire(process.env.PLAYWRIGHT_CORE ? process.env.PLAYWRIGHT_CORE + '/' : import.meta.url);
 const browser = await require('playwright-core').chromium.launch();
 const origin = 'http://127.0.0.1:4817';
+const errors = [];
 
 async function openHome(width, colorScheme, javaScriptEnabled = true) {
   const page = await browser.newPage({
@@ -14,6 +15,7 @@ async function openHome(width, colorScheme, javaScriptEnabled = true) {
     reducedMotion: width < 760 ? 'reduce' : 'no-preference'
   });
   page.setDefaultTimeout(3000);
+  page.on('pageerror', error => errors.push(error.message));
   await page.route('**/*', route => {
     const url = new URL(route.request().url());
     if (url.href === 'https://contact.lefthanddev.com/embed.js') return route.fulfill({ body: '', contentType: 'text/javascript' });
@@ -41,10 +43,20 @@ try {
       assert.equal(await visible.count(), 24);
       assert.equal(await filter('all').textContent(), 'All 24');
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-      if (width < 760) assert.equal(await page.locator('.prob').first().evaluate(el => getComputedStyle(el).transitionDuration), '0s');
+      const lastCard = page.locator('.prob').last();
+      if (width < 760) {
+        assert.equal(await lastCard.evaluate(el => getComputedStyle(el).transitionDuration), '0s');
+      } else {
+        assert.equal(await lastCard.evaluate(el => getComputedStyle(el).opacity), '0');
+        await lastCard.scrollIntoViewIfNeeded();
+        await page.waitForFunction(() => getComputedStyle(document.querySelector('.prob:last-child')).opacity === '1');
+        await search.scrollIntoViewIfNeeded();
+      }
 
       for (const [query, numbers] of [
         ['RASHI', [1]], ['ra\u0304shio', [1]], [' tests   PRINT ', [3]], ['syllabus', [5, 20]],
+        ['stats', [1]], ['stats calculators', [1]], ['answer keys', [3]], ['quiz', [3]], ['make a test', [3]],
+        ['computer science', [4]], ['programming', [4]], ['welding', [14, 15]],
         ['leaf', [13]], ['O.G.R.E', [17]], ['ogre', [17]], ['ocr handwriting', [18]], ['AgentEvo', [24]]
       ]) {
         await search.fill(query);
@@ -90,13 +102,17 @@ try {
 
   const page = await openHome(1280, 'light', false);
   assert.equal(await page.locator('.finder').isVisible(), false);
-  assert.equal(await page.locator('.prob h3 a:visible, .looseleaf h3 a:visible').count(), 24);
+  const links = await page.locator('.prob h3 a:visible, .looseleaf h3 a:visible').evaluateAll(as => as.map(a => a.href));
+  assert.equal(links.length, 24);
+  assert.equal(new Set(links).size, 24);
+  assert.ok(links.every(href => href.startsWith('https://')));
   assert.ok(await page.locator('.prob').evaluateAll(cards => cards.every(el => getComputedStyle(el).opacity === '1')));
   assert.equal(await page.locator('.prob h3 a').first().getAttribute('href'), 'https://rashio.app/');
   assert.equal(await page.locator('.looseleaf h3 a').last().getAttribute('href'), 'https://github.com/shuff57/agent-evo');
   assert.match(await page.locator('.ctas a[href="#problems"]').textContent(), /24 projects/);
   assert.match(await page.locator('meta[property="og:description"]').getAttribute('content'), /Twenty-four problems/);
-  console.log('ok - static counts and direct links without JavaScript');
+  assert.deepEqual(errors, []);
+  console.log('ok - static counts and direct links without JavaScript, no page errors');
 } finally {
   await browser.close();
 }
