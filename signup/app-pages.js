@@ -68,7 +68,7 @@ export const APP_PAGES = Object.freeze({
   shcode: {
     for: 'Students learning JavaScript, and the teachers who run the class.',
     paragraphs: [
-      'seSHion is a JavaScript classroom: lessons, an editor in the browser, and checks that grade the code as students work. It is the course its author teaches, starting with the software lifecycle and variables and building up from there.',
+      'shCode is a JavaScript classroom: lessons, an editor in the browser, and checks that grade the code as students work. It is the course its author teaches, starting with the software lifecycle and variables and building up from there.',
       'Students join a class with a code from their teacher. Teachers see each student’s progress and grades, set due dates and post announcements, and students can share projects with their class.',
       'Students can save versions of their work and go back to an earlier one, and an AI helper can explain an error when they are stuck. Teachers can export grades for their gradebook.',
     ],

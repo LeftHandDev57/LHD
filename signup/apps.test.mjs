@@ -206,3 +206,14 @@ test('apps.json gives each app the "For:" text its home card prints', () => {
   // The frozen source list itself keeps its shape; only the published document gains `for`.
   assert.ok(APPS.every(app => !('for' in app)));
 });
+
+test('the classroom listing and legal links use shCode with the existing address', () => {
+  const classroom = APPS.find(app => app.id === 'shcode');
+  assert.equal(classroom.name, 'shCode');
+  assert.equal(classroom.url, 'https://shcode.pages.dev/');
+  for (const file of ['index.html', 'apps.html', 'apps/shcode.html', 'about.html', 'terms.html', 'privacy.html', 'privacy/shcode.html']) {
+    const text = read(file).replace(/<\/?span\b[^>]*>/gi, '').replace(/<[^>]*>/g, ' ');
+    assert.match(text, /\bshCode\b/, file);
+    assert.doesNotMatch(text, /\bseSHion\b/, file);
+  }
+});

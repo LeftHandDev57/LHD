@@ -129,7 +129,7 @@ export const APPS = Object.freeze([
   },
   {
     id: 'shcode',
-    name: 'seSHion',
+    name: 'shCode',
     tagline: 'A JavaScript classroom with lessons, an editor and autograding.',
     url: 'https://shcode.pages.dev/',
     signInUrl: 'https://shcode.pages.dev/',
@@ -137,7 +137,7 @@ export const APPS = Object.freeze([
     status: 'live',
     privacy: '/privacy/shcode',
     group: 'apps',
-    mark: 'sS',
+    mark: 'sh',
     color: '#7a4b00',
   },
   {
