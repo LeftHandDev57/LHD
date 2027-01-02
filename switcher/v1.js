@@ -118,10 +118,10 @@
     },
     {
       "id": "shcode",
-      "name": "seSHion",
+      "name": "shCode",
       "url": "https://shcode.pages.dev/",
       "group": "apps",
-      "mark": "sS",
+      "mark": "sh",
       "color": "#7a4b00",
       "description": "A JavaScript classroom with lessons, an editor and autograding."
     },
