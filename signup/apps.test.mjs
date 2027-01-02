@@ -212,7 +212,7 @@ test('the classroom listing and legal links use shCode with the existing address
   assert.equal(classroom.name, 'shCode');
   assert.equal(classroom.url, 'https://shcode.pages.dev/');
   for (const file of ['index.html', 'apps.html', 'apps/shcode.html', 'about.html', 'terms.html', 'privacy.html', 'privacy/shcode.html']) {
-    const text = read(file).replace(/<[^>]*>/g, ' ');
+    const text = read(file).replace(/<\/?span\b[^>]*>/gi, '').replace(/<[^>]*>/g, ' ');
     assert.match(text, /\bshCode\b/, file);
     assert.doesNotMatch(text, /\bseSHion\b/, file);
   }
